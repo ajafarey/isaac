@@ -1,0 +1,171 @@
+version: "1.0"
+domain: "marketing_media_commerce_general"
+concepts:
+  date:
+    label: "Date / Time Period"
+    field_type: "datetime"
+    unit: "date"
+    aggregation: "none"
+    synonyms: ["date", "day", "week", "month", "period", "week_start", "week_ending", "timestamp", "report_date", "dt"]
+    description: "Calendar date or time period grain of observation."
+  spend:
+    label: "Spend / Investment"
+    field_type: "metric"
+    unit: "USD"
+    aggregation: "sum"
+    synonyms: ["spend", "cost", "investment", "media_spend", "working_dollars", "total_spend", "ad_spend", "media_cost", "budget_spent", "expenditure"]
+    description: "Monetary media or marketing expenditure."
+  planned_spend:
+    label: "Planned Spend / Budget"
+    field_type: "metric"
+    unit: "USD"
+    aggregation: "sum"
+    synonyms: ["planned_spend", "budget", "planned_budget", "expected_spend", "target_spend", "allocation"]
+    description: "Planned or budgeted expenditure for pacing and utilization."
+  impressions:
+    label: "Impressions"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["impressions", "imps", "delivered_impressions", "ad_impressions", "views", "imp"]
+    description: "Delivered advertising impressions."
+  reach:
+    label: "Reach"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["reach", "unique_reach", "unique_users", "reached_households", "unique_viewers"]
+    description: "Unique individuals or households reached."
+  clicks:
+    label: "Clicks"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["clicks", "link_clicks", "outbound_clicks", "ad_clicks", "total_clicks"]
+    description: "Click interactions on media placements."
+  visitors:
+    label: "Visitors / Sessions"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["visitors", "sessions", "site_visits", "visits", "landing_page_views", "unique_visitors"]
+    description: "Website or store visitor sessions."
+  revenue:
+    label: "Revenue / Sales"
+    field_type: "metric"
+    unit: "USD"
+    aggregation: "sum"
+    synonyms: ["revenue", "sales", "net_sales", "gmv", "attributed_revenue", "total_revenue", "gross_sales", "turnover"]
+    description: "Monetary sales or attributed revenue."
+  conversions:
+    label: "Conversions / Orders"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["conversions", "orders", "purchases", "leads", "transactions", "acquisitions", "signups", "units_sold"]
+    description: "Completed conversion events, orders, or leads."
+  new_customers:
+    label: "New Customers"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["new_customers", "new_buyers", "acquisitions_new", "first_time_buyers", "new_users"]
+    description: "First-time acquired customers."
+  customers:
+    label: "Total Customers"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["customers", "active_customers", "buyers", "accounts", "subscribers"]
+    description: "Active or purchasing customer count."
+  eligible_population:
+    label: "Eligible Population / TAM"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["eligible_population", "population", "tam", "addressable_households", "market_population", "households"]
+    description: "Total addressable population or households for penetration calculation."
+  cogs:
+    label: "Cost of Goods Sold"
+    field_type: "metric"
+    unit: "USD"
+    aggregation: "sum"
+    synonyms: ["cogs", "cost_of_goods", "product_cost", "variable_cost", "fulfillment_cost"]
+    description: "Direct variable cost of goods sold."
+  profit:
+    label: "Profit / Contribution Margin"
+    field_type: "metric"
+    unit: "USD"
+    aggregation: "sum"
+    synonyms: ["profit", "gross_profit", "contribution_margin", "net_margin", "ebitda", "operating_profit"]
+    description: "Profit or contribution margin."
+  price:
+    label: "Price / Price Index"
+    field_type: "metric"
+    unit: "index"
+    aggregation: "mean"
+    synonyms: ["price", "unit_price", "price_index", "avg_price", "msrp"]
+    description: "Product price or relative price index."
+  promo_flag:
+    label: "Promotional Indicator"
+    field_type: "binary"
+    unit: "flag"
+    aggregation: "max"
+    synonyms: ["promo", "promo_flag", "is_promo", "promotion", "discount_flag", "sale_flag"]
+    description: "Indicator of promotional or discount activity."
+  holiday_flag:
+    label: "Holiday Indicator"
+    field_type: "binary"
+    unit: "flag"
+    aggregation: "max"
+    synonyms: ["holiday", "holiday_flag", "is_holiday", "peak_season"]
+    description: "Indicator of major holiday periods."
+  geography:
+    label: "Geography / Market"
+    field_type: "dimension"
+    unit: "category"
+    aggregation: "none"
+    synonyms: ["dma", "market", "region", "state", "geo", "geography", "country", "city", "territory", "zip", "puma"]
+    description: "Geographic market, DMA, state, or region."
+  channel:
+    label: "Channel / Platform"
+    field_type: "dimension"
+    unit: "category"
+    aggregation: "none"
+    synonyms: ["channel", "platform", "medium", "media_channel", "publisher", "source", "tactic", "network"]
+    description: "Marketing or media channel."
+  campaign:
+    label: "Campaign / Initiative"
+    field_type: "dimension"
+    unit: "category"
+    aggregation: "none"
+    synonyms: ["campaign", "campaign_id", "campaign_name", "initiative", "flight", "ad_set", "adgroup"]
+    description: "Campaign or flight identifier."
+  creative:
+    label: "Creative / Asset"
+    field_type: "dimension"
+    unit: "category"
+    aggregation: "none"
+    synonyms: ["creative", "creative_id", "asset", "asset_id", "advertisement", "ad_name", "copy"]
+    description: "Creative asset or advertisement identifier."
+  product:
+    label: "Product / SKU"
+    field_type: "dimension"
+    unit: "category"
+    aggregation: "none"
+    synonyms: ["product", "sku", "product_id", "product_name", "category", "brand", "line_of_business"]
+    description: "Product, SKU, or business category."
+  customer_id:
+    label: "Customer Identifier"
+    field_type: "identifier"
+    unit: "id"
+    aggregation: "distinct_count"
+    synonyms: ["customer_id", "user_id", "account_id", "member_id", "household_id", "entity_id"]
+    description: "Entity identifier (never sent raw to external LLMs)."
+  treatment_flag:
+    label: "Experiment Treatment Group"
+    field_type: "binary"
+    unit: "flag"
+    aggregation: "none"
+    synonyms: ["treatment", "is_treated", "test_group", "variant", "exposed", "experiment_group"]
+    description: "Treatment vs. control assignment for A/B, DiD, or geo-lift evaluation."

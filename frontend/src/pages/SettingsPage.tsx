@@ -1,0 +1,315 @@
+import React, { useEffect, useState } from "react";
+import { KeyRound, Plug, Plus, Shield, ShieldOff } from "lucide-react";
+import { api } from "../services/api";
+
+interface SettingsPageProps {
+  projectId: string;
+}
+
+export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
+  const [llm, setLlm] = useState<any>({ provider: "gemini", model: "gemini-2.5-flash", api_key: "", ollama_base_url: "http://127.0.0.1:11434" });
+  const [llmSaved, setLlmSaved] = useState(false);
+  const [grants, setGrants] = useState<any[]>([]);
+  const [audit, setAudit] = useState<any[]>([]);
+  const [adapters, setAdapters] = useState<any[]>([]);
+  const [kpis, setKpis] = useState<any[]>([]);
+
+  // New permission grant form (L2-L5)
+  const [grantLevel, setGrantLevel] = useState("L2");
+  const [grantAuth, setGrantAuth] = useState("");
+  const [grantScope, setGrantScope] = useState("");
+  const [grantCap, setGrantCap] = useState("discovery_engine");
+  const [permError, setPermError] = useState<string | null>(null);
+
+  // Custom KPI form
+  const [kpiId, setKpiId] = useState("");
+  const [kpiName, setKpiName] = useState("");
+  const [kpiFormula, setKpiFormula] = useState("(SUM(revenue) - SUM(spend)) / SUM(spend)");
+
+  const loadAll = async () => {
+    const [l, g, au, ad, kp] = await Promise.all([
+      api.getLlmSettings(),
+      api.listPermissions(projectId),
+      api.permissionAudit(),
+      api.listAdapters(),
+      api.getKpis(projectId),
+    ]);
+    setLlm({ ...l, api_key: "" });
+    setGrants(g);
+    setAudit(au);
+    setAdapters(ad);
+    setKpis(kp.custom_kpis || []);
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, [projectId]);
+
+  const handleSaveLlm = async () => {
+    await api.updateLlmSettings(llm);
+    setLlmSaved(true);
+    setTimeout(() => setLlmSaved(false), 2500);
+    await loadAll();
+  };
+
+  const handleEnableLevel = async () => {
+    setPermError(null);
+    try {
+      await api.upsertPermission({
+        project_id: projectId,
+        agency_level: grantLevel,
+        capability: grantCap,
+        enabled: true,
+        authorizing_party: grantAuth,
+        scope_description: grantScope,
+      });
+      setGrantAuth("");
+      setGrantScope("");
+      await loadAll();
+    } catch (err: any) {
+      setPermError(err.message);
+    }
+  };
+
+  const handleAddKpi = async () => {
+    if (!kpiId.trim() || !kpiName.trim() || !kpiFormula.trim()) return;
+    await api.createCustomKpi({
+      project_id: projectId,
+      metric_id: kpiId,
+      name: kpiName,
+      formula: kpiFormula,
+      unit: "ratio",
+    });
+    setKpiId("");
+    setKpiName("");
+    await loadAll();
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="border-b border-slate-200 pb-3">
+        <h2 className="text-lg font-semibold text-[#0F2942]">Settings, Permissions (L0–L5) & Integrations</h2>
+        <p className="text-xs text-slate-600">
+          Configure provider-independent LLM orchestration, backend-enforced agency permissions, custom KPIs, and ecosystem adapters.
+        </p>
+      </div>
+
+      {/* Section 1: Permissioned Agency Matrix (§8) */}
+      <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3 text-xs">
+        <div className="flex items-center gap-2">
+          <Shield className="w-4 h-4 text-[#0F2942]" />
+          <h3 className="text-sm font-semibold text-[#0F2942]">Permissioned Agency Matrix (L0–L5 · Backend Enforced)</h3>
+        </div>
+        <p className="text-slate-600">
+          L0 and L1 are enabled by default. Elevated autonomous capabilities (L2–L5) remain strictly disabled until explicitly authorized with an authorizing party and scope, and are revocable immediately.
+        </p>
+
+        <div className="overflow-x-auto border border-slate-200 rounded">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b border-slate-200">
+              <tr>
+                <th className="px-3 py-2">Level</th>
+                <th className="px-3 py-2">Capability</th>
+                <th className="px-3 py-2">Scope Description</th>
+                <th className="px-3 py-2">Authorizing Party</th>
+                <th className="px-3 py-2">Status</th>
+                <th className="px-3 py-2">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {grants.map((g) => (
+                <tr key={g.id}>
+                  <td className="px-3 py-2 font-bold text-[#0F2942]">{g.agency_level}</td>
+                  <td className="px-3 py-2 font-mono text-[11px]">{g.capability}</td>
+                  <td className="px-3 py-2 text-slate-700">{g.scope_description}</td>
+                  <td className="px-3 py-2 text-slate-600">{g.authorizing_party || "—"}</td>
+                  <td className="px-3 py-2">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                        g.enabled && !g.revoked_at
+                          ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                          : "bg-slate-100 text-slate-600 border border-slate-200"
+                      }`}
+                    >
+                      {g.revoked_at ? "Revoked" : g.enabled ? "Enabled" : "Disabled"}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2">
+                    {g.enabled && !g.revoked_at && !["L0", "L1"].includes(g.agency_level) && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.revokePermission(g.id);
+                          await loadAll();
+                        }}
+                        className="inline-flex items-center gap-1 text-rose-700 hover:underline font-medium"
+                      >
+                        <ShieldOff className="w-3.5 h-3.5" /> Revoke
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Authorize Elevated Agency Form */}
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-2 bg-slate-50 p-3 rounded border border-slate-200 items-end">
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-600 mb-1">Agency Level</label>
+            <select value={grantLevel} onChange={(e) => setGrantLevel(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+              <option value="L2">L2 — Autonomous Discovery</option>
+              <option value="L3">L3 — Continuous Monitoring</option>
+              <option value="L4">L4 — Intervention Recs</option>
+              <option value="L5">L5 — External Execution</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-600 mb-1">Capability</label>
+            <input value={grantCap} onChange={(e) => setGrantCap(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white" />
+          </div>
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-600 mb-1">Authorizing Party</label>
+            <input value={grantAuth} onChange={(e) => setGrantAuth(e.target.value)} placeholder="e.g. Client Director" className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white" />
+          </div>
+          <div>
+            <label className="block text-[10px] font-semibold text-slate-600 mb-1">Scope</label>
+            <input value={grantScope} onChange={(e) => setGrantScope(e.target.value)} placeholder="Approved synthetic test" className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white" />
+          </div>
+          <button
+            type="button"
+            onClick={handleEnableLevel}
+            className="px-3 py-1.5 bg-[#0F2942] text-white font-medium rounded hover:bg-slate-800"
+          >
+            Authorize Grant
+          </button>
+        </div>
+        {permError && <div className="text-rose-700 bg-rose-50 border border-rose-200 p-2 rounded">{permError}</div>}
+      </div>
+
+      {/* Section 2: LLM Provider & Custom KPIs */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-[#1D4ED8]" />
+            <h3 className="text-sm font-semibold text-[#0F2942]">LLM Provider Configuration (Metadata-Only Privacy)</h3>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Default: Gemini. Switch providers anytime. Raw dataset rows and PII are never transmitted to external language models.
+          </p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] text-slate-600 mb-1">Provider</label>
+              <select value={llm.provider} onChange={(e) => setLlm({ ...llm, provider: e.target.value })} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                <option value="gemini">Google Gemini (Default)</option>
+                <option value="openai">OpenAI</option>
+                <option value="anthropic">Anthropic Claude</option>
+                <option value="ollama">Local Ollama (Open-Source)</option>
+                <option value="deterministic">Deterministic Registry Only (Offline)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-600 mb-1">Model Name</label>
+              <input value={llm.model || ""} onChange={(e) => setLlm({ ...llm, model: e.target.value })} className="w-full px-2 py-1.5 border border-slate-300 rounded" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-600 mb-1">
+              API Key ({llm.has_api_key ? "Key configured — leave blank to keep existing" : "Optional — deterministic engine runs without a key"})
+            </label>
+            <input
+              type="password"
+              value={llm.api_key || ""}
+              onChange={(e) => setLlm({ ...llm, api_key: e.target.value })}
+              placeholder="Enter provider API key..."
+              className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={handleSaveLlm}
+            className="px-3.5 py-1.5 bg-[#1D4ED8] text-white font-medium rounded hover:bg-blue-800"
+          >
+            {llmSaved ? "Saved Provider Config" : "Save LLM Provider"}
+          </button>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+          <h3 className="text-sm font-semibold text-[#0F2942]">Custom KPI Definitions (Safe Ratio DSL)</h3>
+          <div className="grid grid-cols-2 gap-2">
+            <input value={kpiId} onChange={(e) => setKpiId(e.target.value)} placeholder="metric_id (e.g. net_roi)" className="px-2 py-1.5 border border-slate-300 rounded" />
+            <input value={kpiName} onChange={(e) => setKpiName(e.target.value)} placeholder="Display Name" className="px-2 py-1.5 border border-slate-300 rounded" />
+          </div>
+          <div className="flex gap-2">
+            <input value={kpiFormula} onChange={(e) => setKpiFormula(e.target.value)} className="flex-1 px-2 py-1.5 border border-slate-300 rounded font-mono text-[11px]" />
+            <button type="button" onClick={handleAddKpi} className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#0F2942] text-white rounded">
+              <Plus className="w-3.5 h-3.5" /> Add
+            </button>
+          </div>
+          <div className="space-y-1 max-h-32 overflow-y-auto">
+            {kpis.map((k) => (
+              <div key={k.id} className="flex items-center justify-between px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded">
+                <span className="font-medium text-slate-800">{k.name}</span>
+                <span className="font-mono text-[10px] text-slate-500">{k.formula}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Section 3: Ecosystem Adapters (§15) & Recent Permission Audit */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div className="bg-white border border-slate-200 rounded-md p-4 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <Plug className="w-4 h-4 text-[#0F2942]" />
+            <h3 className="text-sm font-semibold text-[#0F2942]">Ecosystem Interoperability Adapters (Optional)</h3>
+          </div>
+          <div className="space-y-1.5">
+            {adapters.map((a) => (
+              <div key={a.adapter_id} className="flex items-start justify-between gap-2 p-2 rounded border border-slate-200 bg-slate-50/50">
+                <div>
+                  <div className="font-semibold text-slate-800">{a.name}</div>
+                  <div className="text-[11px] text-slate-600">{a.exchange}</div>
+                </div>
+                <span className="text-[10px] px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 shrink-0">
+                  {a.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-md p-4 space-y-2.5">
+          <h3 className="text-sm font-semibold text-[#0F2942]">Permission Enforcement Audit Log</h3>
+          <div className="max-h-60 overflow-y-auto border border-slate-200 rounded">
+            <table className="w-full text-[11px] text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 sticky top-0">
+                <tr>
+                  <th className="px-2.5 py-1.5">Level</th>
+                  <th className="px-2.5 py-1.5">Action / Capability</th>
+                  <th className="px-2.5 py-1.5">Result</th>
+                  <th className="px-2.5 py-1.5">Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {audit.slice(0, 20).map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-2.5 py-1 font-bold">{r.agency_level}</td>
+                    <td className="px-2.5 py-1">{r.action} ({r.capability})</td>
+                    <td className="px-2.5 py-1">
+                      <span className={r.allowed ? "text-emerald-700 font-medium" : "text-rose-700 font-medium"}>
+                        {r.allowed ? "Allowed" : "Blocked"}
+                      </span>
+                    </td>
+                    <td className="px-2.5 py-1 text-slate-400 tabular-nums">{String(r.created_at).slice(11, 19)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

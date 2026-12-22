@@ -1,0 +1,330 @@
+"""SQLite (WAL mode) metadata store with clean interfaces for future PostgreSQL migration."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+from backend.core.config import settings
+from backend.core.models import utc_now_iso
+
+
+SCHEMA_SQL = """
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    organization_id TEXT NOT NULL DEFAULT 'default_org',
+    client_id TEXT NOT NULL DEFAULT 'default_client',
+    business_context_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS datasets (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    source_filename TEXT NOT NULL,
+    file_format TEXT NOT NULL,
+    parquet_path TEXT NOT NULL,
+    row_count INTEGER NOT NULL,
+    column_count INTEGER NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    date_column TEXT,
+    date_min TEXT,
+    date_max TEXT,
+    profile_json TEXT NOT NULL DEFAULT '{}',
+    lineage_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS column_mappings (
+    id TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL,
+    source_column TEXT NOT NULL,
+    standard_field TEXT NOT NULL,
+    confidence REAL NOT NULL DEFAULT 1.0,
+    confirmed INTEGER NOT NULL DEFAULT 0,
+    unit TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    updated_at TEXT NOT NULL,
+    UNIQUE(dataset_id, source_column),
+    FOREIGN KEY (dataset_id) REFERENCES datasets(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS semantic_overrides (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL DEFAULT 'default_org',
+    source_name_normalized TEXT NOT NULL,
+    standard_field TEXT NOT NULL,
+    unit TEXT DEFAULT '',
+    confirmed_by TEXT DEFAULT 'user',
+    updated_at TEXT NOT NULL,
+    UNIQUE(organization_id, source_name_normalized)
+);
+
+CREATE TABLE IF NOT EXISTS custom_kpis (
+    id TEXT PRIMARY KEY,
+    project_id TEXT,
+    metric_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    formula TEXT NOT NULL,
+    unit TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    aggregation_rule TEXT NOT NULL DEFAULT 'recalculate_ratio',
+    created_at TEXT NOT NULL,
+    UNIQUE(project_id, metric_id)
+);
+
+CREATE TABLE IF NOT EXISTS analyses (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    question TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL,
+    method_id TEXT NOT NULL,
+    classification TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'completed',
+    saved INTEGER NOT NULL DEFAULT 0,
+    result_json TEXT NOT NULL,
+    provenance_hash TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS conversation_messages (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    analysis_id TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS blueprints (
+    id TEXT PRIMARY KEY,
+    project_id TEXT,
+    name TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    category TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    is_system INTEGER NOT NULL DEFAULT 0,
+    spec_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scenarios (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    dataset_id TEXT,
+    name TEXT NOT NULL,
+    foundation TEXT NOT NULL,
+    spec_json TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    audience TEXT NOT NULL DEFAULT 'Executive',
+    analysis_ids_json TEXT NOT NULL DEFAULT '[]',
+    commentary_json TEXT NOT NULL DEFAULT '{}',
+    branding_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS permission_grants (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL DEFAULT 'default_org',
+    client_id TEXT NOT NULL DEFAULT 'default_client',
+    project_id TEXT,
+    dataset_id TEXT,
+    user_id TEXT NOT NULL DEFAULT 'local_user',
+    capability TEXT NOT NULL DEFAULT '*',
+    agency_level TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    authorizing_party TEXT NOT NULL DEFAULT '',
+    scope_description TEXT NOT NULL DEFAULT '',
+    approval_date TEXT,
+    expiration_date TEXT,
+    execution_frequency TEXT NOT NULL DEFAULT 'on_demand',
+    revoked_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS permission_audit_log (
+    id TEXT PRIMARY KEY,
+    grant_id TEXT,
+    action TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    agency_level TEXT NOT NULL,
+    capability TEXT NOT NULL,
+    allowed INTEGER NOT NULL,
+    details_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+class MetadataDB:
+    def __init__(self, db_path: Path | None = None) -> None:
+        self.db_path = db_path or settings.db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+        self._seed_defaults()
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON;")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def _init_schema(self) -> None:
+        with self.connect() as conn:
+            conn.executescript(SCHEMA_SQL)
+
+    def _seed_defaults(self) -> None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS c FROM projects").fetchone()
+            if row["c"] == 0:
+                default_ctx = {
+                    "client_name": "Demo Retail & Media Brand",
+                    "industry": "Marketing & Commerce",
+                    "brand": "Northstar Consumer",
+                    "product_category": "Omnichannel Retail",
+                    "business_objectives": [
+                        "Grow profitable incremental revenue",
+                        "Identify media diminishing returns and optimal channel mix",
+                        "Diagnose ROAS and conversion efficiency shifts",
+                    ],
+                    "primary_kpis": ["roas", "revenue", "conversions"],
+                    "secondary_kpis": ["cpa", "cpm", "ctr", "cvr", "aov"],
+                    "total_budget": 10000000.0,
+                    "decision_horizon": "Quarterly",
+                    "known_events": [
+                        {"date": "2025-11-01", "label": "Holiday promo period & Q4 CPM inflation"}
+                    ],
+                }
+                conn.execute(
+                    """
+                    INSERT INTO projects (id, name, description, organization_id, client_id, business_context_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "proj_default",
+                        "Marketing & Media Analytics Workspace",
+                        "Default workspace pre-configured for omnichannel marketing science, diagnostics, and scenario optimization.",
+                        "default_org",
+                        "default_client",
+                        json.dumps(default_ctx),
+                        now,
+                        now,
+                    ),
+                )
+
+            # Seed default L0-L5 agency permissions (L0 & L1 enabled, L2-L5 disabled per §8)
+            p_row = conn.execute("SELECT COUNT(*) AS c FROM permission_grants").fetchone()
+            if p_row["c"] == 0:
+                defaults = [
+                    ("L0", 1, "Execute explicitly requested analyses"),
+                    ("L1", 1, "Provide assistance and suggestions during user interaction"),
+                    ("L2", 0, "Independently investigate approved datasets (autonomous discovery)"),
+                    ("L3", 0, "Continuously monitor data and detect changes"),
+                    ("L4", 0, "Independently initiate intervention recommendations"),
+                    ("L5", 0, "Execute authorized external actions"),
+                ]
+                for lvl, enabled, desc in defaults:
+                    conn.execute(
+                        """
+                        INSERT INTO permission_grants (
+                            id, organization_id, client_id, project_id, dataset_id, user_id,
+                            capability, agency_level, enabled, authorizing_party, scope_description,
+                            approval_date, expiration_date, execution_frequency, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            f"perm_default_{lvl.lower()}",
+                            "default_org",
+                            "default_client",
+                            None,
+                            None,
+                            "local_user",
+                            "*",
+                            lvl,
+                            enabled,
+                            "system_default" if enabled else "",
+                            desc,
+                            now if enabled else None,
+                            None,
+                            "on_demand",
+                            now,
+                            now,
+                        ),
+                    )
+
+    # --- Generic helpers ---
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        with self.connect() as conn:
+            row = conn.execute("SELECT value_json FROM app_settings WHERE key = ?", (key,)).fetchone()
+            return json.loads(row["value_json"]) if row else default
+
+    def set_setting(self, key: str, value: Any) -> None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
+                """,
+                (key, json.dumps(value), now),
+            )
+
+    def new_id(self, prefix: str) -> str:
+        return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+db = MetadataDB()

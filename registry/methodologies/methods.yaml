@@ -1,0 +1,473 @@
+version: "1.0"
+methodologies:
+  descriptive_summary:
+    name: "Descriptive Summary & Distributions"
+    category: "Descriptive"
+    business_questions: ["q_general_discover", "q_underperforming_markets"]
+    library: "duckdb + numpy + scipy"
+    function: "backend.analytics.descriptive.run_descriptive_summary"
+    required_inputs: []
+    optional_inputs: ["metric_columns", "group_by", "date_column"]
+    data_requirements: { min_rows: 1, min_numeric: 1 }
+    preconditions: ["At least one numeric column present"]
+    parameters:
+      top_n: { type: "int", default: 15, min: 3, max: 50 }
+      compute_pareto: { type: "bool", default: true }
+    validation: ["check_missing_values", "check_ratio_aggregation"]
+    outputs: ["summary_stats", "distribution_histograms", "pareto_concentration"]
+    visualizations: ["bar", "histogram", "box"]
+    interpretation: "Summarizes central tendency, dispersion, skew, and Pareto concentration."
+    limitations: ["Descriptive only; does not establish causality."]
+    alternatives: []
+    follow_up_methods: ["correlation_matrix", "kpi_driver_decomposition", "anomaly_detection"]
+
+  period_comparison:
+    name: "Period-over-Period & YoY Comparison"
+    category: "Descriptive"
+    business_questions: ["q_kpi_decline", "q_seasonality_variance"]
+    library: "duckdb + pandas"
+    function: "backend.analytics.descriptive.run_period_comparison"
+    required_inputs: ["date_column", "target_metric"]
+    optional_inputs: ["dimension_column", "period_a_start", "period_a_end", "period_b_start", "period_b_end"]
+    data_requirements: { min_rows: 4, requires_date: true }
+    preconditions: ["Date column with at least 2 distinct periods"]
+    parameters:
+      grain: { type: "enum", options: ["month", "week", "quarter"], default: "month" }
+    validation: ["check_date_continuity", "check_ratio_aggregation"]
+    outputs: ["period_deltas", "trend_series", "dimension_delta_table"]
+    visualizations: ["line", "bar"]
+    interpretation: "Compares aggregate performance across two time windows with recalculated ratio KPIs."
+    limitations: ["Does not separate external seasonality from marketing changes."]
+    alternatives: ["descriptive_summary"]
+    follow_up_methods: ["kpi_driver_decomposition", "seasonal_decomposition"]
+
+  descriptive_group_ranking:
+    name: "Benchmarking, Indexing & Pareto Ranking"
+    category: "Descriptive"
+    business_questions: ["q_underperforming_markets", "q_channel_drivers"]
+    library: "duckdb + pandas"
+    function: "backend.analytics.descriptive.run_group_ranking"
+    required_inputs: ["dimension_column"]
+    optional_inputs: ["target_metric"]
+    data_requirements: { min_rows: 5, requires_dimension: true }
+    preconditions: ["Categorical dimension with >= 2 groups"]
+    parameters:
+      top_n: { type: "int", default: 20, min: 3, max: 100 }
+    validation: ["check_ratio_aggregation", "check_small_sample_groups"]
+    outputs: ["ranked_table", "index_vs_average", "share_of_total"]
+    visualizations: ["bar", "scatter"]
+    interpretation: "Benchmarks each group against portfolio average (Index = 100) and shows Pareto share."
+    limitations: ["Group differences may reflect mix or targeting bias rather than causal efficiency."]
+    alternatives: ["descriptive_summary"]
+    follow_up_methods: ["kpi_driver_decomposition", "geographic_opportunity"]
+
+  kpi_driver_decomposition:
+    name: "Automated KPI Driver Decomposition"
+    category: "Diagnostic"
+    business_questions: ["q_kpi_decline"]
+    library: "numpy + pandas + duckdb"
+    function: "backend.analytics.diagnostic.run_kpi_driver_decomposition"
+    required_inputs: ["date_column", "target_kpi"]
+    optional_inputs: ["baseline_start", "baseline_end", "comparison_start", "comparison_end", "breakdown_dimensions"]
+    data_requirements: { min_rows: 10, requires_date: true }
+    preconditions: ["Date column and mapped KPI components available"]
+    parameters:
+      target_kpi: { type: "enum", options: ["roas", "revenue", "cpa", "cpc", "cpm", "ctr", "cvr", "aov", "cac", "mer", "contribution_margin"], default: "roas" }
+      comparison_period: { type: "string", default: "auto_latest_or_worst" }
+    validation: ["check_reconciliation_exact", "check_date_continuity", "check_missing_values"]
+    outputs: ["mathematical_waterfall", "mix_vs_rate_table", "top_segment_drivers", "hypotheses"]
+    visualizations: ["waterfall", "bar", "line"]
+    interpretation: "Exact log-mean Divisia (LMDI) and Bennet mix-shift decomposition reconciling component effects to 100% of total observed KPI change."
+    limitations: ["Identifies exact mathematical and compositional contributors; external business causes remain hypotheses until tested."]
+    alternatives: ["period_comparison"]
+    follow_up_methods: ["creative_fatigue_analysis", "geographic_opportunity", "response_curve_fitting"]
+
+  correlation_matrix:
+    name: "Correlation, Partial Correlation & Mutual Information"
+    category: "Diagnostic"
+    business_questions: ["q_channel_drivers"]
+    library: "scipy + scikit-learn + statsmodels"
+    function: "backend.analytics.diagnostic.run_correlation_analysis"
+    required_inputs: ["target_column"]
+    optional_inputs: ["feature_columns"]
+    data_requirements: { min_rows: 15, min_numeric: 2 }
+    preconditions: ["At least 2 numeric variables with non-zero variance"]
+    parameters:
+      include_mutual_info: { type: "bool", default: true }
+      include_vif: { type: "bool", default: true }
+    validation: ["check_multicollinearity_vif", "check_sample_size"]
+    outputs: ["pearson_spearman_kendall", "mutual_information", "vif_scores", "correlation_heatmap"]
+    visualizations: ["heatmap", "bar", "scatter"]
+    interpretation: "Measures linear (Pearson), monotonic (Spearman/Kendall), and nonlinear (Mutual Information) relationships plus VIF multicollinearity."
+    limitations: ["Correlation does not imply causation; confounding variables can inflate associations."]
+    alternatives: ["descriptive_summary"]
+    follow_up_methods: ["lag_cross_correlation", "model_comparison_regression", "equation_discovery"]
+
+  lag_cross_correlation:
+    name: "Lag & Leading Indicator Cross-Correlation"
+    category: "Diagnostic"
+    business_questions: ["q_lag_carryover"]
+    library: "scipy + statsmodels"
+    function: "backend.analytics.diagnostic.run_lag_analysis"
+    required_inputs: ["date_column", "predictor_column", "target_column"]
+    optional_inputs: ["max_lag"]
+    data_requirements: { min_rows: 20, requires_date: true, min_numeric: 2 }
+    preconditions: ["Time-ordered series with >= 20 periods"]
+    parameters:
+      max_lag: { type: "int", default: 8, min: 1, max: 24 }
+    validation: ["check_date_continuity", "check_sample_size"]
+    outputs: ["lag_correlations", "optimal_lag", "estimated_adstock_decay"]
+    visualizations: ["bar", "line"]
+    interpretation: "Identifies delayed response windows and leading indicators across lags 0..L."
+    limitations: ["Shared seasonality can produce spurious cross-correlations; use detrended series."]
+    alternatives: ["correlation_matrix"]
+    follow_up_methods: ["mmm_adstock_saturation", "equation_discovery"]
+
+  anomaly_detection:
+    name: "Anomaly, Outlier & Structural Break Detection"
+    category: "Diagnostic"
+    business_questions: ["q_anomaly_pacing", "q_kpi_decline"]
+    library: "scipy + statsmodels + numpy"
+    function: "backend.analytics.diagnostic.run_anomaly_detection"
+    required_inputs: ["target_column"]
+    optional_inputs: ["date_column", "dimension_column"]
+    data_requirements: { min_rows: 15, min_numeric: 1 }
+    preconditions: ["Numeric target with non-zero variance"]
+    parameters:
+      z_threshold: { type: "float", default: 2.5, min: 1.5, max: 4.5 }
+    validation: ["check_missing_values", "check_date_continuity"]
+    outputs: ["anomalies_table", "structural_breaks", "control_chart"]
+    visualizations: ["line", "scatter"]
+    interpretation: "Detects robust MAD/z-score anomalies and mean-shift structural breaks."
+    limitations: ["Cannot distinguish tracking outages from real demand spikes without operational context."]
+    alternatives: ["descriptive_summary"]
+    follow_up_methods: ["kpi_driver_decomposition", "seasonal_decomposition"]
+
+  creative_fatigue_analysis:
+    name: "Creative Performance & Fatigue Detection"
+    category: "Diagnostic"
+    business_questions: ["q_creative_fatigue"]
+    library: "scipy + statsmodels + pandas"
+    function: "backend.analytics.diagnostic.run_creative_fatigue"
+    required_inputs: ["date_column", "creative_column"]
+    optional_inputs: ["clicks_column", "impressions_column", "conversions_column", "spend_column"]
+    data_requirements: { min_rows: 30, requires_date: true }
+    preconditions: ["Creative dimension + date + efficiency numerator/denominator"]
+    parameters:
+      min_active_days: { type: "int", default: 14, min: 7, max: 90 }
+    validation: ["check_ratio_aggregation", "check_sample_size"]
+    outputs: ["creative_slopes", "fatigue_flags", "efficiency_over_tenure_chart"]
+    visualizations: ["line", "bar"]
+    interpretation: "Fits efficiency decay slopes over each asset's active tenure to flag creative wearout."
+    limitations: ["Audience expansion or seasonal CPM shifts can mimic fatigue if unadjusted."]
+    alternatives: ["descriptive_group_ranking"]
+    follow_up_methods: ["kpi_driver_decomposition"]
+
+  geographic_opportunity:
+    name: "Geographic Opportunity & Penetration Analysis"
+    category: "Descriptive"
+    business_questions: ["q_underperforming_markets"]
+    library: "duckdb + pandas + numpy"
+    function: "backend.analytics.diagnostic.run_geographic_opportunity"
+    required_inputs: ["geography_column"]
+    optional_inputs: ["revenue_column", "spend_column", "population_column"]
+    data_requirements: { min_rows: 10 }
+    preconditions: ["Geography column with >= 3 markets"]
+    parameters: {}
+    validation: ["check_ratio_aggregation"]
+    outputs: ["geo_quadrants", "market_index_table", "opportunity_sizing"]
+    visualizations: ["scatter", "bar"]
+    interpretation: "Classifies markets into Scale Leaders, High-Efficiency Headroom, Underperforming Heavy Spend, and Emerging Markets."
+    limitations: ["Market efficiency differences may reflect local demand or competitive intensity."]
+    alternatives: ["descriptive_group_ranking"]
+    follow_up_methods: ["geolift_synthetic_control", "kpi_driver_decomposition"]
+
+  model_comparison_regression:
+    name: "Multi-Model Regression Comparison"
+    category: "Predictive"
+    business_questions: ["q_channel_drivers", "q_equation_discovery"]
+    library: "statsmodels + scikit-learn"
+    function: "backend.analytics.regression.run_regression_comparison"
+    required_inputs: ["target_column", "feature_columns"]
+    optional_inputs: ["date_column", "model_types"]
+    data_requirements: { min_rows: 20, min_numeric: 2 }
+    preconditions: ["Numeric target and >= 1 numeric predictor"]
+    parameters:
+      test_fraction: { type: "float", default: 0.2, min: 0.1, max: 0.4 }
+      model_types: { type: "list", default: ["linear", "multiple_ols", "polynomial_2", "ridge", "lasso", "elastic_net", "log_linear"] }
+    validation: ["check_chronological_split", "check_multicollinearity_vif", "check_extrapolation_range", "check_residual_diagnostics"]
+    outputs: ["model_leaderboard", "best_equation", "coefficients_ci", "actual_vs_predicted", "residuals", "transferable_model"]
+    visualizations: ["combo", "scatter", "bar"]
+    interpretation: "Compares OLS, regularized, and transformed regressions on chronological/out-of-sample holdout RMSE and R2."
+    limitations: ["Predictive regression coefficients can be biased under omitted confounders."]
+    alternatives: ["correlation_matrix"]
+    follow_up_methods: ["equation_discovery", "response_curve_fitting", "budget_optimization"]
+
+  response_curve_fitting:
+    name: "Saturation & Response Curve Estimation (Hill / Log / Power / Sigmoid)"
+    category: "Prescriptive"
+    business_questions: ["q_diminishing_returns", "q_goal_seek_investment", "q_what_if_cut_reallocate"]
+    library: "scipy.optimize + numpy + scikit-learn"
+    function: "backend.analytics.regression.run_response_curve_analysis"
+    required_inputs: ["spend_column", "target_column"]
+    optional_inputs: ["channel_column", "channel_filter"]
+    data_requirements: { min_rows: 15, min_numeric: 2 }
+    preconditions: ["Positive spend/investment variable and numeric outcome"]
+    parameters:
+      curves: { type: "list", default: ["hill", "logarithmic", "power", "sigmoid", "linear"] }
+    validation: ["check_extrapolation_range", "check_holdout_fit"]
+    outputs: ["best_curve_equation", "marginal_return_at_current", "saturation_ratio", "curve_plot", "transferable_model"]
+    visualizations: ["combo", "line"]
+    interpretation: "Estimates nonlinear diminishing returns and marginal return at current investment level."
+    limitations: ["Univariate curves do not control for concurrent channels; use MMM when multi-channel spend data is available."]
+    alternatives: ["model_comparison_regression"]
+    follow_up_methods: ["budget_optimization", "mmm_adstock_saturation"]
+
+  equation_discovery:
+    name: "Equation Discovery (Symbolic & Transformed Expression Search)"
+    category: "Predictive"
+    business_questions: ["q_equation_discovery", "q_diminishing_returns"]
+    library: "scipy + scikit-learn + numpy (+ optional pysr)"
+    function: "backend.analytics.regression.run_equation_discovery"
+    required_inputs: ["target_column", "feature_columns"]
+    optional_inputs: ["date_column", "max_complexity", "max_lag", "allow_interactions", "transformations"]
+    data_requirements: { min_rows: 20, min_numeric: 2 }
+    preconditions: ["Numeric dependent variable and 1+ numeric independent variables"]
+    parameters:
+      max_complexity: { type: "int", default: 5, min: 1, max: 10 }
+      max_lag: { type: "int", default: 2, min: 0, max: 8 }
+      allow_interactions: { type: "bool", default: true }
+      transformations: { type: "list", default: ["identity", "log", "sqrt", "square", "hill", "inverse"] }
+    validation: ["check_chronological_split", "check_bootstrap_stability", "check_extrapolation_range"]
+    outputs: ["pareto_equations", "best_equation_formula", "stability_score", "operating_range", "transferable_model"]
+    visualizations: ["scatter", "combo", "line"]
+    interpretation: "Searches nonlinear transformations, lags, interactions, and symbolic ratios, returning the accuracy-vs-complexity Pareto front ready to transfer into Scenario Lab."
+    limitations: ["Discovered equations are valid within the observed operating range; avoid extreme extrapolation."]
+    alternatives: ["model_comparison_regression"]
+    follow_up_methods: ["budget_optimization"]
+
+  seasonal_decomposition:
+    name: "Time-Series Seasonality & Trend Decomposition"
+    category: "Diagnostic"
+    business_questions: ["q_seasonality_variance"]
+    library: "statsmodels"
+    function: "backend.analytics.timeseries.run_seasonal_decomposition"
+    required_inputs: ["date_column", "target_column"]
+    optional_inputs: ["period"]
+    data_requirements: { min_rows: 14, requires_date: true }
+    preconditions: ["Regular time series with >= 2 seasonal cycles or >= 14 observations"]
+    parameters:
+      model: { type: "enum", options: ["additive", "multiplicative"], default: "additive" }
+    validation: ["check_date_continuity"]
+    outputs: ["trend_series", "seasonal_series", "residual_series", "seasonality_variance_share"]
+    visualizations: ["line"]
+    interpretation: "Separates long-term trend, recurring calendar seasonality, and irregular residual variation."
+    limitations: ["Assumes stable seasonal amplitude under additive mode."]
+    alternatives: ["period_comparison"]
+    follow_up_methods: ["time_series_forecast", "anomaly_detection"]
+
+  time_series_forecast:
+    name: "Time-Series Forecasting (ETS / Holt-Winters / SARIMAX)"
+    category: "Predictive"
+    business_questions: ["q_forecast_future"]
+    library: "statsmodels + scipy"
+    function: "backend.analytics.timeseries.run_time_series_forecast"
+    required_inputs: ["date_column", "target_column"]
+    optional_inputs: ["horizon", "exogenous_columns"]
+    data_requirements: { min_rows: 16, requires_date: true }
+    preconditions: ["Chronological date series with >= 16 periods"]
+    parameters:
+      horizon: { type: "int", default: 12, min: 1, max: 52 }
+      confidence_level: { type: "float", default: 0.90, min: 0.5, max: 0.99 }
+    validation: ["check_chronological_split", "check_holdout_mape"]
+    outputs: ["forecast_table", "holdout_comparison", "prediction_intervals", "forecast_chart"]
+    visualizations: ["line"]
+    interpretation: "Compares Naive, Exponential Smoothing (Holt-Winters), and ARIMA/SARIMAX on chronological holdout and projects future periods with prediction intervals."
+    limitations: ["Forecast intervals widen with horizon and cannot anticipate unprecedented external shocks."]
+    alternatives: ["model_comparison_regression"]
+    follow_up_methods: ["budget_optimization"]
+
+  ml_regression_forecast:
+    name: "Machine Learning Regression & Feature Importance"
+    category: "Predictive"
+    business_questions: ["q_channel_drivers", "q_forecast_future"]
+    library: "scikit-learn (+ optional xgboost/lightgbm)"
+    function: "backend.analytics.predictive.run_ml_modeling"
+    required_inputs: ["target_column", "feature_columns"]
+    optional_inputs: ["date_column", "task_type"]
+    data_requirements: { min_rows: 30, min_numeric: 2 }
+    preconditions: ["At least 30 rows and 2+ features"]
+    parameters:
+      task_type: { type: "enum", options: ["regression", "classification"], default: "regression" }
+      test_fraction: { type: "float", default: 0.2, min: 0.1, max: 0.4 }
+    validation: ["check_chronological_split", "check_holdout_fit"]
+    outputs: ["model_comparison", "permutation_feature_importance", "actual_vs_predicted", "transferable_model"]
+    visualizations: ["bar", "scatter"]
+    interpretation: "Trains and compares Random Forest, Gradient Boosting, and Decision Tree models with holdout validation and permutation importance."
+    limitations: ["Tree ensembles cannot extrapolate monotonic trends outside observed feature ranges."]
+    alternatives: ["model_comparison_regression"]
+    follow_up_methods: ["equation_discovery"]
+
+  audience_clustering:
+    name: "Segmentation, Clustering & PCA Discovery"
+    category: "Descriptive"
+    business_questions: ["q_segmentation_clustering", "q_underperforming_markets"]
+    library: "scikit-learn"
+    function: "backend.analytics.segmentation.run_clustering"
+    required_inputs: ["feature_columns"]
+    optional_inputs: ["entity_column", "n_clusters", "algorithm"]
+    data_requirements: { min_rows: 15, min_numeric: 2 }
+    preconditions: ["At least 2 numeric features and >= 15 entities/rows"]
+    parameters:
+      algorithm: { type: "enum", options: ["kmeans", "hierarchical", "gmm", "dbscan"], default: "kmeans" }
+      n_clusters: { type: "int", default: 4, min: 2, max: 12 }
+    validation: ["check_silhouette_score"]
+    outputs: ["segment_profiles", "pca_projection", "silhouette_score", "segment_sizes"]
+    visualizations: ["scatter", "bar"]
+    interpretation: "Discovers distinct behavioral or market segments with PCA 2D projection and indexed profile characteristics."
+    limitations: ["Cluster assignments depend on feature scaling and chosen k; validate business distinctiveness."]
+    alternatives: ["descriptive_group_ranking"]
+    follow_up_methods: ["rfm_clv_analysis"]
+
+  rfm_clv_analysis:
+    name: "Customer Analytics: RFM, CLV & Retention/Churn"
+    category: "Predictive"
+    business_questions: ["q_customer_ltv_churn", "q_segmentation_clustering"]
+    library: "numpy + scipy + pandas"
+    function: "backend.analytics.segmentation.run_clv_retention"
+    required_inputs: ["revenue_column"]
+    optional_inputs: ["date_column", "entity_column", "conversions_column", "spend_column"]
+    data_requirements: { min_rows: 15 }
+    preconditions: ["Revenue/conversions across entities or time cohorts"]
+    parameters:
+      horizon_months: { type: "int", default: 12, min: 3, max: 36 }
+      discount_rate: { type: "float", default: 0.10, min: 0.0, max: 0.3 }
+    validation: ["check_sample_size"]
+    outputs: ["clv_estimates", "retention_curve", "churn_risk_segments", "ltv_to_cac"]
+    visualizations: ["line", "bar"]
+    interpretation: "Estimates customer/cohort value, retention decay curve, churn risk tiers, and LTV:CAC ratio."
+    limitations: ["Cohort-level CLV approximates individual hazard rates when entity-level transaction histories are absent."]
+    alternatives: ["descriptive_summary"]
+    follow_up_methods: ["audience_clustering"]
+
+  mmm_adstock_saturation:
+    name: "Marketing Mix Modeling (Adstock + Hill Saturation)"
+    category: "Evaluative"
+    business_questions: ["q_diminishing_returns", "q_what_if_cut_reallocate", "q_channel_drivers"]
+    library: "scipy.optimize + statsmodels + numpy (+ optional pymc-marketing)"
+    function: "backend.analytics.marketing_science.run_mmm"
+    required_inputs: ["date_column", "target_column", "channel_spend_columns"]
+    optional_inputs: ["control_columns", "max_adstock_lag"]
+    data_requirements: { min_rows: 36, requires_date: true, min_numeric: 2 }
+    preconditions: ["Time-series dataset with >= 36 periods and >= 2 channel spend streams"]
+    parameters:
+      max_adstock_lag: { type: "int", default: 6, min: 1, max: 12 }
+      bootstrap_samples: { type: "int", default: 100, min: 20, max: 300 }
+    validation: ["check_chronological_split", "check_multicollinearity_vif", "check_non_negative_contributions"]
+    outputs: ["channel_contributions", "adstock_params", "hill_saturation_curves", "roas_and_mroas", "transferable_model"]
+    visualizations: ["waterfall", "combo", "bar"]
+    interpretation: "Decomposes sales into baseline, seasonality/controls, and Adstock-Hill channel contributions, producing average ROAS, marginal ROAS, and uncertainty bands ready for Scenario Lab."
+    limitations: ["Observational MMM can be confounded by unmeasured promotions or targeting; calibrate with Geo-Lift/A/B experiments whenever available."]
+    alternatives: ["response_curve_fitting", "model_comparison_regression"]
+    follow_up_methods: ["budget_optimization", "geolift_synthetic_control"]
+
+  geolift_synthetic_control:
+    name: "Geo-Lift & Synthetic Control Evaluation"
+    category: "Evaluative"
+    business_questions: ["q_experiment_evaluation"]
+    library: "scipy.optimize + numpy + pandas"
+    function: "backend.analytics.marketing_science.run_geolift_synthetic_control"
+    required_inputs: ["date_column", "geography_column", "target_column"]
+    optional_inputs: ["treated_geos", "intervention_date", "spend_column"]
+    data_requirements: { min_rows: 60, requires_date: true }
+    preconditions: ["Panel of >= 5 geographies over pre- and post-intervention periods"]
+    parameters:
+      treated_geos: { type: "list", default: [] }
+      intervention_date: { type: "string", default: "" }
+    validation: ["check_pre_period_fit", "check_placebo_permutation"]
+    outputs: ["counterfactual_series", "incremental_lift", "donor_weights", "placebo_p_value", "iroas"]
+    visualizations: ["line", "bar"]
+    interpretation: "Constructs an optimal simplex-weighted synthetic control from donor markets and tests significance via in-space placebo permutations."
+    limitations: ["Requires parallel pre-period fit and no spillover between treated and donor markets."]
+    alternatives: ["did_causal_evaluation"]
+    follow_up_methods: ["mmm_adstock_saturation"]
+
+  ab_test_evaluation:
+    name: "A/B Experimentation, SRM Check & Power Analysis"
+    category: "Evaluative"
+    business_questions: ["q_experiment_evaluation"]
+    library: "scipy.stats + statsmodels"
+    function: "backend.analytics.marketing_science.run_ab_test"
+    required_inputs: ["treatment_column", "target_column"]
+    optional_inputs: ["pre_period_column", "expected_split"]
+    data_requirements: { min_rows: 20 }
+    preconditions: ["Binary treatment/control column and numeric outcome"]
+    parameters:
+      expected_split: { type: "float", default: 0.5, min: 0.05, max: 0.95 }
+      alpha: { type: "float", default: 0.05, min: 0.001, max: 0.2 }
+    validation: ["check_srm_chi2", "check_statistical_power"]
+    outputs: ["lift_estimate", "confidence_interval", "p_value", "srm_diagnostic", "mde_power_curve"]
+    visualizations: ["bar", "line"]
+    interpretation: "Evaluates treatment lift with Welch t-test / CUPED variance reduction, Sample Ratio Mismatch gate, and achieved statistical power."
+    limitations: ["Invalid if SRM gate fails (p < 0.001), indicating randomization bias."]
+    alternatives: ["did_causal_evaluation"]
+    follow_up_methods: ["mmm_adstock_saturation"]
+
+  did_causal_evaluation:
+    name: "Difference-in-Differences & Observational Propensity ATE"
+    category: "Evaluative"
+    business_questions: ["q_experiment_evaluation"]
+    library: "statsmodels + scikit-learn + scipy"
+    function: "backend.analytics.marketing_science.run_did_or_propensity"
+    required_inputs: ["treatment_column", "target_column"]
+    optional_inputs: ["date_column", "intervention_date", "covariate_columns"]
+    data_requirements: { min_rows: 30 }
+    preconditions: ["Treatment vs control indicator plus either pre/post period or confounding covariates"]
+    parameters: {}
+    validation: ["check_parallel_trends_or_smd_balance"]
+    outputs: ["att_estimate", "confidence_interval", "p_value", "balance_diagnostics"]
+    visualizations: ["line", "bar"]
+    interpretation: "Estimates incremental treatment effect using Difference-in-Differences (when pre/post exists) or Doubly Robust AIPW propensity adjustment."
+    limitations: ["Assumes parallel trends (DiD) or no unmeasured confounding (AIPW)."]
+    alternatives: ["period_comparison"]
+    follow_up_methods: ["geolift_synthetic_control"]
+
+  reach_frequency_analysis:
+    name: "Cross-Media Reach, Frequency & Overlap Audit"
+    category: "Evaluative"
+    business_questions: ["q_reach_frequency"]
+    library: "numpy + scipy + pandas"
+    function: "backend.analytics.marketing_science.run_reach_frequency"
+    required_inputs: ["impressions_column", "reach_column"]
+    optional_inputs: ["channel_column", "spend_column", "conversions_column"]
+    data_requirements: { min_rows: 10 }
+    preconditions: ["Impressions and reach metrics present"]
+    parameters:
+      optimal_freq_cap: { type: "float", default: 3.5, min: 1.0, max: 15.0 }
+    validation: ["check_ratio_aggregation"]
+    outputs: ["channel_frequency_table", "deduplicated_reach_curve", "over_frequency_waste"]
+    visualizations: ["combo", "bar"]
+    interpretation: "Measures average frequency, cost per incremental reach, estimated cross-channel deduplicated reach, and over-frequency waste above cap."
+    limitations: ["Cross-channel overlap uses Sainsbury/copula approximation when entity-level logs are unavailable."]
+    alternatives: ["descriptive_group_ranking"]
+    follow_up_methods: ["creative_fatigue_analysis"]
+
+  budget_optimization:
+    name: "Constrained Optimization, Goal Seeking & Monte Carlo Simulation"
+    category: "Prescriptive"
+    business_questions: ["q_what_if_cut_reallocate", "q_goal_seek_investment"]
+    library: "scipy.optimize + numpy"
+    function: "backend.analytics.optimization.run_scenario_optimization"
+    required_inputs: ["channels_or_variables"]
+    optional_inputs: ["total_budget", "constraints", "monte_carlo_runs"]
+    data_requirements: { min_rows: 1 }
+    preconditions: ["Either response model parameters, historical efficiency data, or user assumptions"]
+    parameters:
+      monte_carlo_runs: { type: "int", default: 500, min: 100, max: 5000 }
+    validation: ["check_constraint_feasibility"]
+    outputs: ["optimal_allocation", "projected_outcome", "marginal_returns", "monte_carlo_distribution", "binding_constraints"]
+    visualizations: ["bar", "line", "histogram"]
+    interpretation: "Finds mathematically optimal resource allocation under user locks, minimums, maximums, and budget ceilings with Monte Carlo risk intervals."
+    limitations: ["Optimization accuracy depends on the validity of underlying response curves or assumptions."]
+    alternatives: []
+    follow_up_methods: []

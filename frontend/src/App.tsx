@@ -1,0 +1,256 @@
+import React, { useEffect, useState } from "react";
+import {
+  Compass,
+  Database,
+  FileBarChart2,
+  FlaskConical,
+  History,
+  Home,
+  Layers,
+  MessageSquare,
+  Settings,
+  SlidersHorizontal,
+} from "lucide-react";
+import { AnalysisStudioPage } from "./pages/AnalysisStudioPage";
+import { AskIsaacPage } from "./pages/AskIsaacPage";
+import { BlueprintsPage } from "./pages/BlueprintsPage";
+import { DataPage } from "./pages/DataPage";
+import { ExplorePage } from "./pages/ExplorePage";
+import { HomePage } from "./pages/HomePage";
+import { ReportsAndHistoryPage } from "./pages/ReportsAndHistoryPage";
+import { ScenarioLabPage } from "./pages/ScenarioLabPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { api } from "./services/api";
+
+const NAV_ITEMS = [
+  { id: "home", label: "Home", icon: Home },
+  { id: "data", label: "Data", icon: Database },
+  { id: "explore", label: "Explore", icon: Compass },
+  { id: "ask", label: "Ask Isaac", icon: MessageSquare },
+  { id: "studio", label: "Analysis Studio", icon: FlaskConical },
+  { id: "scenario", label: "Scenario Lab", icon: SlidersHorizontal },
+  { id: "blueprints", label: "Blueprints", icon: Layers },
+  { id: "reports", label: "Reports", icon: FileBarChart2 },
+  { id: "history", label: "History", icon: History },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
+export default function App() {
+  const [activeNav, setActiveNav] = useState<string>("home");
+  const [projects, setProjects] = useState<any[]>([]);
+  const [activeProject, setActiveProject] = useState<any>(null);
+  const [datasets, setDatasets] = useState<any[]>([]);
+  const [activeDatasetId, setActiveDatasetId] = useState<string | null>(null);
+  const [analyses, setAnalyses] = useState<any[]>([]);
+  const [registries, setRegistries] = useState<any>(null);
+  const [health, setHealth] = useState<any>(null);
+
+  // Cross-module handoff state
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [pendingMethod, setPendingMethod] = useState<{ methodId: string; params?: any } | null>(null);
+  const [pendingScenarioAnalysisId, setPendingScenarioAnalysisId] = useState<string | null>(null);
+  const [pendingHistoryAnalysisId, setPendingHistoryAnalysisId] = useState<string | null>(null);
+
+  const loadWorkspace = async (projId?: string) => {
+    const [h, reg, projs] = await Promise.all([api.health(), api.registries(), api.listProjects()]);
+    setHealth(h);
+    setRegistries(reg);
+    setProjects(projs);
+    const chosen = projs.find((p) => p.id === (projId || activeProject?.id)) || projs[0] || null;
+    setActiveProject(chosen);
+    if (chosen) {
+      const [dsList, anlList] = await Promise.all([api.listDatasets(chosen.id), api.listAnalyses(chosen.id)]);
+      setDatasets(dsList);
+      setAnalyses(anlList);
+      if (dsList.length > 0 && (!activeDatasetId || !dsList.some((d) => d.id === activeDatasetId))) {
+        setActiveDatasetId(dsList[0].id);
+      } else if (dsList.length === 0) {
+        setActiveDatasetId(null);
+      }
+    }
+  };
+
+  useEffect(() => {
+    loadWorkspace();
+  }, []);
+
+  const handleNavigate = (tab: string, payload?: any) => {
+    if (payload?.analysisId) setPendingHistoryAnalysisId(payload.analysisId);
+    setActiveNav(tab);
+  };
+
+  const handleLaunchQuestion = (question: string) => {
+    setPendingQuestion(question);
+    setActiveNav("ask");
+  };
+
+  const handleLaunchMethod = (methodId: string, params?: any) => {
+    setPendingMethod({ methodId, params });
+    setActiveNav("studio");
+  };
+
+  const handleTransferToScenario = (analysisId: string) => {
+    setPendingScenarioAnalysisId(analysisId);
+    setActiveNav("scenario");
+  };
+
+  const projectId = activeProject?.id || "proj_default";
+
+  return (
+    <div className="min-h-screen flex bg-[#F8FAFC] text-slate-900">
+      {/* Left Navigation Sidebar (Restrained Navy / White Working Environment) */}
+      <aside className="w-56 shrink-0 bg-[#0F2942] text-slate-100 flex flex-col border-r border-slate-800">
+        <div className="px-4 py-4 border-b border-slate-700/70">
+          <div className="flex items-center gap-2">
+            <div className="w-7 h-7 rounded bg-[#1D4ED8] flex items-center justify-center font-bold text-white text-sm">
+              I
+            </div>
+            <div>
+              <div className="text-sm font-bold tracking-wide text-white leading-none">ISAAC</div>
+              <div className="text-[10px] text-blue-200/80 mt-0.5">Decision Intelligence</div>
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex-1 p-2.5 space-y-0.5 overflow-y-auto">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveNav(item.id)}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded text-xs font-medium transition ${
+                  active
+                    ? "bg-[#1D4ED8] text-white shadow-xs"
+                    : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-slate-700/70 text-[10px] text-slate-300 space-y-1">
+          <div className="flex items-center justify-between">
+            <span>Registries</span>
+            <span className="font-mono text-blue-200">{health?.registries?.methodologies || 0} methods</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>Engine</span>
+            <span className="font-mono text-emerald-300">DuckDB · Ready</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>LLM</span>
+            <span className="font-mono text-blue-200">{health?.llm_provider || "gemini"}</span>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Workspace */}
+      <main className="flex-1 min-w-0 p-5 overflow-y-auto">
+        <div className="max-w-[1440px] mx-auto">
+          {activeNav === "home" && (
+            <HomePage
+              projects={projects}
+              activeProject={activeProject}
+              datasets={datasets}
+              recentAnalyses={analyses}
+              onSelectProject={(p) => {
+                setActiveProject(p);
+                loadWorkspace(p.id);
+              }}
+              onRefresh={() => loadWorkspace(projectId)}
+              onNavigate={handleNavigate}
+              onSelectDataset={setActiveDatasetId}
+            />
+          )}
+
+          {activeNav === "data" && (
+            <DataPage
+              projectId={projectId}
+              datasets={datasets}
+              activeDatasetId={activeDatasetId}
+              registries={registries}
+              onSelectDataset={setActiveDatasetId}
+              onRefresh={() => loadWorkspace(projectId)}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {activeNav === "explore" && (
+            <ExplorePage
+              datasets={datasets}
+              activeDatasetId={activeDatasetId}
+              onSelectDataset={setActiveDatasetId}
+              onLaunchQuestion={handleLaunchQuestion}
+              onLaunchMethod={handleLaunchMethod}
+            />
+          )}
+
+          {activeNav === "ask" && (
+            <AskIsaacPage
+              projectId={projectId}
+              datasets={datasets}
+              activeDatasetId={activeDatasetId}
+              initialQuestion={pendingQuestion}
+              onClearInitialQuestion={() => setPendingQuestion(null)}
+              onSelectDataset={setActiveDatasetId}
+              onTransferToScenario={handleTransferToScenario}
+              onRefresh={() => loadWorkspace(projectId)}
+            />
+          )}
+
+          {activeNav === "studio" && (
+            <AnalysisStudioPage
+              datasets={datasets}
+              activeDatasetId={activeDatasetId}
+              registries={registries}
+              presetMethod={pendingMethod}
+              onClearPreset={() => setPendingMethod(null)}
+              onSelectDataset={setActiveDatasetId}
+              onTransferToScenario={handleTransferToScenario}
+              onRefresh={() => loadWorkspace(projectId)}
+            />
+          )}
+
+          {activeNav === "scenario" && (
+            <ScenarioLabPage
+              projectId={projectId}
+              activeDatasetId={activeDatasetId}
+              transferAnalysisId={pendingScenarioAnalysisId}
+              onClearTransfer={() => setPendingScenarioAnalysisId(null)}
+            />
+          )}
+
+          {activeNav === "blueprints" && (
+            <BlueprintsPage
+              projectId={projectId}
+              datasets={datasets}
+              activeDatasetId={activeDatasetId}
+              onSelectDataset={setActiveDatasetId}
+              onTransferToScenario={handleTransferToScenario}
+              onRefresh={() => loadWorkspace(projectId)}
+            />
+          )}
+
+          {(activeNav === "reports" || activeNav === "history") && (
+            <ReportsAndHistoryPage
+              mode={activeNav}
+              analyses={analyses}
+              initialAnalysisId={pendingHistoryAnalysisId}
+              onClearInitial={() => setPendingHistoryAnalysisId(null)}
+              onTransferToScenario={handleTransferToScenario}
+              onRefresh={() => loadWorkspace(projectId)}
+            />
+          )}
+
+          {activeNav === "settings" && <SettingsPage projectId={projectId} />}
+        </div>
+      </main>
+    </div>
+  );
+}

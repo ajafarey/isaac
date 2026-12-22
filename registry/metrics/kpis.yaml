@@ -1,0 +1,253 @@
+version: "1.0"
+metrics:
+  revenue:
+    name: "Revenue"
+    formula: "SUM(revenue)"
+    numerator: "revenue"
+    denominator: null
+    multiplier: 1.0
+    required_fields: ["revenue"]
+    unit: "USD"
+    format: "currency"
+    higher_is_better: true
+    aggregation_rule: "sum"
+    description: "Total monetary sales or attributed revenue."
+    components: ["conversions", "aov"]
+
+  spend:
+    name: "Total Spend"
+    formula: "SUM(spend)"
+    numerator: "spend"
+    denominator: null
+    multiplier: 1.0
+    required_fields: ["spend"]
+    unit: "USD"
+    format: "currency"
+    higher_is_better: false
+    aggregation_rule: "sum"
+    description: "Total media or marketing expenditure."
+    components: ["impressions", "cpm"]
+
+  conversions:
+    name: "Conversions"
+    formula: "SUM(conversions)"
+    numerator: "conversions"
+    denominator: null
+    multiplier: 1.0
+    required_fields: ["conversions"]
+    unit: "count"
+    format: "integer"
+    higher_is_better: true
+    aggregation_rule: "sum"
+    description: "Total completed conversions, orders, or leads."
+    components: ["clicks", "cvr"]
+
+  roas:
+    name: "ROAS"
+    formula: "SUM(revenue) / SUM(spend)"
+    numerator: "revenue"
+    denominator: "spend"
+    multiplier: 1.0
+    required_fields: ["revenue", "spend"]
+    unit: "x"
+    format: "ratio_x"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Return on Ad Spend recalculated from aggregate totals."
+    components: ["cpm", "ctr", "cvr", "aov"]
+
+  mer:
+    name: "Marketing Efficiency Ratio (MER)"
+    formula: "SUM(revenue) / SUM(spend)"
+    numerator: "revenue"
+    denominator: "spend"
+    multiplier: 1.0
+    required_fields: ["revenue", "spend"]
+    unit: "x"
+    format: "ratio_x"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Blended total revenue divided by total marketing spend."
+    components: ["revenue", "spend"]
+
+  cpm:
+    name: "CPM"
+    formula: "(SUM(spend) / SUM(impressions)) * 1000"
+    numerator: "spend"
+    denominator: "impressions"
+    multiplier: 1000.0
+    required_fields: ["spend", "impressions"]
+    unit: "USD"
+    format: "currency"
+    higher_is_better: false
+    aggregation_rule: "recalculate_ratio"
+    description: "Cost per 1,000 delivered impressions."
+    components: ["spend", "impressions"]
+
+  cpc:
+    name: "CPC"
+    formula: "SUM(spend) / SUM(clicks)"
+    numerator: "spend"
+    denominator: "clicks"
+    multiplier: 1.0
+    required_fields: ["spend", "clicks"]
+    unit: "USD"
+    format: "currency"
+    higher_is_better: false
+    aggregation_rule: "recalculate_ratio"
+    description: "Cost per click."
+    components: ["cpm", "ctr"]
+
+  ctr:
+    name: "CTR"
+    formula: "SUM(clicks) / SUM(impressions)"
+    numerator: "clicks"
+    denominator: "impressions"
+    multiplier: 1.0
+    required_fields: ["clicks", "impressions"]
+    unit: "%"
+    format: "percent"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Click-through rate."
+    components: ["clicks", "impressions"]
+
+  cpa:
+    name: "CPA"
+    formula: "SUM(spend) / SUM(conversions)"
+    numerator: "spend"
+    denominator: "conversions"
+    multiplier: 1.0
+    required_fields: ["spend", "conversions"]
+    unit: "USD"
+    format: "currency"
+    higher_is_better: false
+    aggregation_rule: "recalculate_ratio"
+    description: "Cost per acquisition / conversion."
+    components: ["cpm", "ctr", "cvr"]
+
+  cvr:
+    name: "Conversion Rate (CVR)"
+    formula: "SUM(conversions) / SUM(clicks)"
+    numerator: "conversions"
+    denominator: "clicks"
+    multiplier: 1.0
+    required_fields: ["conversions", "clicks"]
+    unit: "%"
+    format: "percent"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Conversions divided by eligible click interactions."
+    components: ["conversions", "clicks"]
+
+  aov:
+    name: "Average Order Value (AOV)"
+    formula: "SUM(revenue) / SUM(conversions)"
+    numerator: "revenue"
+    denominator: "conversions"
+    multiplier: 1.0
+    required_fields: ["revenue", "conversions"]
+    unit: "USD"
+    format: "currency"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Revenue divided by orders/conversions."
+    components: ["revenue", "conversions"]
+
+  frequency:
+    name: "Frequency"
+    formula: "SUM(impressions) / SUM(reach)"
+    numerator: "impressions"
+    denominator: "reach"
+    multiplier: 1.0
+    required_fields: ["impressions", "reach"]
+    unit: "x"
+    format: "decimal"
+    higher_is_better: false
+    aggregation_rule: "recalculate_ratio"
+    description: "Average impressions per reached individual."
+    components: ["impressions", "reach"]
+
+  cost_per_reach:
+    name: "Cost per Reach"
+    formula: "SUM(spend) / SUM(reach)"
+    numerator: "spend"
+    denominator: "reach"
+    multiplier: 1.0
+    required_fields: ["spend", "reach"]
+    unit: "USD"
+    format: "currency"
+    higher_is_better: false
+    aggregation_rule: "recalculate_ratio"
+    description: "Spend divided by unique reach."
+    components: ["spend", "reach"]
+
+  revenue_per_visitor:
+    name: "Revenue per Visitor"
+    formula: "SUM(revenue) / SUM(visitors)"
+    numerator: "revenue"
+    denominator: "visitors"
+    multiplier: 1.0
+    required_fields: ["revenue", "visitors"]
+    unit: "USD"
+    format: "currency"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Revenue divided by total visitor sessions."
+    components: ["revenue", "visitors"]
+
+  cac:
+    name: "Customer Acquisition Cost (CAC)"
+    formula: "SUM(spend) / SUM(new_customers)"
+    numerator: "spend"
+    denominator: "new_customers"
+    multiplier: 1.0
+    required_fields: ["spend", "new_customers"]
+    unit: "USD"
+    format: "currency"
+    higher_is_better: false
+    aggregation_rule: "recalculate_ratio"
+    description: "Marketing spend divided by newly acquired customers."
+    components: ["spend", "new_customers"]
+
+  market_penetration:
+    name: "Market Penetration"
+    formula: "SUM(customers) / SUM(eligible_population)"
+    numerator: "customers"
+    denominator: "eligible_population"
+    multiplier: 1.0
+    required_fields: ["customers", "eligible_population"]
+    unit: "%"
+    format: "percent"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Share of eligible addressable population captured."
+    components: ["customers", "eligible_population"]
+
+  budget_utilization:
+    name: "Budget Utilization"
+    formula: "SUM(spend) / SUM(planned_spend)"
+    numerator: "spend"
+    denominator: "planned_spend"
+    multiplier: 1.0
+    required_fields: ["spend", "planned_spend"]
+    unit: "%"
+    format: "percent"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Actual spend divided by planned budget."
+    components: ["spend", "planned_spend"]
+
+  contribution_margin:
+    name: "Contribution Margin"
+    formula: "(SUM(revenue) - SUM(spend)) / SUM(revenue)"
+    numerator: "revenue_minus_spend"
+    denominator: "revenue"
+    multiplier: 1.0
+    required_fields: ["revenue", "spend"]
+    unit: "%"
+    format: "percent"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Net revenue after marketing spend divided by revenue (or COGS-adjusted when COGS is present)."
+    components: ["revenue", "spend"]

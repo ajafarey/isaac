@@ -1,0 +1,225 @@
+/** Typed API service layer for Isaac backend (/api/v1/*) */
+
+const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) || "";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, init);
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try {
+      const err = await res.json();
+      msg = err.detail || JSON.stringify(err);
+    } catch {
+      msg = await res.text();
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+async function downloadBlob(path: string, filename: string, init?: RequestInit): Promise<void> {
+  const res = await fetch(`${API_BASE}${path}`, init);
+  if (!res.ok) {
+    throw new Error(`Export failed (${res.status})`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export const api = {
+  health: () => request<any>("/api/v1/health"),
+  registries: () => request<any>("/api/v1/registries"),
+
+  // Projects & Business Context
+  listProjects: () => request<any[]>("/api/v1/projects"),
+  createProject: (body: any) =>
+    request<any>("/api/v1/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  updateBusinessContext: (projectId: string, ctx: any) =>
+    request<any>(`/api/v1/projects/${projectId}/context`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(ctx),
+    }),
+  loadSample: (projectId: string, sample: string) =>
+    request<any>(`/api/v1/projects/${projectId}/load-sample?sample=${encodeURIComponent(sample)}`, {
+      method: "POST",
+    }),
+
+  // Datasets, Profiling, Mappings & Joins
+  listDatasets: (projectId?: string) =>
+    request<any[]>(`/api/v1/datasets${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  getDataset: (datasetId: string) => request<any>(`/api/v1/datasets/${datasetId}`),
+  getDatasetRows: (
+    datasetId: string,
+    params: { offset?: number; limit?: number; sort_by?: string; sort_dir?: string; search?: string } = {}
+  ) => {
+    const q = new URLSearchParams();
+    if (params.offset !== undefined) q.set("offset", String(params.offset));
+    if (params.limit !== undefined) q.set("limit", String(params.limit));
+    if (params.sort_by) q.set("sort_by", params.sort_by);
+    if (params.sort_dir) q.set("sort_dir", params.sort_dir);
+    if (params.search) q.set("search", params.search);
+    return request<any>(`/api/v1/datasets/${datasetId}/rows?${q.toString()}`);
+  },
+  uploadDataset: async (projectId: string, file: File, name?: string) => {
+    const fd = new FormData();
+    fd.append("project_id", projectId);
+    if (name) fd.append("name", name);
+    fd.append("file", file);
+    return request<any>("/api/v1/datasets/upload", { method: "POST", body: fd });
+  },
+  updateMappings: (datasetId: string, mappings: any[], saveAsDefault = true) =>
+    request<any>(`/api/v1/datasets/${datasetId}/mappings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mappings, save_as_org_default: saveAsDefault }),
+    }),
+  joinDatasets: (body: any) =>
+    request<any>("/api/v1/datasets/join", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteDataset: (datasetId: string) =>
+    request<any>(`/api/v1/datasets/${datasetId}`, { method: "DELETE" }),
+
+  // Explore & Discovery
+  exploreDataset: (datasetId: string) => request<any>(`/api/v1/datasets/${datasetId}/explore`),
+  discoverDataset: (datasetId: string, categories?: string[] | null, autonomous = false) =>
+    request<any>(`/api/v1/datasets/${datasetId}/discover`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ categories: categories && categories.length ? categories : null, autonomous }),
+    }),
+
+  // Analysis Studio & History
+  runAnalysis: (datasetId: string, methodId: string, params: Record<string, any> = {}) =>
+    request<any>("/api/v1/analytics/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dataset_id: datasetId, method_id: methodId, params }),
+    }),
+  listAnalyses: (projectId?: string, savedOnly = false) => {
+    const q = new URLSearchParams();
+    if (projectId) q.set("project_id", projectId);
+    if (savedOnly) q.set("saved_only", "true");
+    return request<any[]>(`/api/v1/analyses?${q.toString()}`);
+  },
+  getAnalysis: (analysisId: string) => request<any>(`/api/v1/analyses/${analysisId}`),
+  saveAnalysis: (analysisId: string) =>
+    request<any>(`/api/v1/analyses/${analysisId}/save`, { method: "POST" }),
+
+  // Ask Isaac
+  askIsaac: (projectId: string, datasetId: string, question: string, conversationId?: string | null) =>
+    request<any>("/api/v1/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: projectId,
+        dataset_id: datasetId,
+        question,
+        conversation_id: conversationId || null,
+      }),
+    }),
+  listConversations: (projectId: string) =>
+    request<any[]>(`/api/v1/conversations?project_id=${encodeURIComponent(projectId)}`),
+  getConversationMessages: (conversationId: string) =>
+    request<any[]>(`/api/v1/conversations/${conversationId}/messages`),
+
+  // Scenario Lab
+  getScenarioTemplate: (body: { dataset_id?: string | null; analysis_id?: string | null }) =>
+    request<any>("/api/v1/scenarios/template", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  evaluateScenario: (payload: any) =>
+    request<any>("/api/v1/scenarios/evaluate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  saveScenario: (body: any) =>
+    request<any>("/api/v1/scenarios/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  listScenarios: (projectId: string) =>
+    request<any[]>(`/api/v1/scenarios?project_id=${encodeURIComponent(projectId)}`),
+
+  // Blueprints
+  listBlueprints: (projectId?: string) =>
+    request<any[]>(`/api/v1/blueprints${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  saveAsBlueprint: (body: { analysis_id: string; name: string; description?: string; parameter_overrides?: any }) =>
+    request<any>("/api/v1/blueprints/from-analysis", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  runBlueprint: (blueprintId: string, datasetId: string, paramOverrides: any = {}) =>
+    request<any>(`/api/v1/blueprints/${blueprintId}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dataset_id: datasetId, param_overrides: paramOverrides }),
+    }),
+
+  // Reports & Exports
+  exportExcel: (body: any) =>
+    downloadBlob("/api/v1/reports/export/xlsx", "isaac_report.xlsx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  exportPptx: (body: any) =>
+    downloadBlob("/api/v1/reports/export/pptx", "isaac_report.pptx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  exportCsv: (analysisId: string) =>
+    downloadBlob(`/api/v1/analyses/${analysisId}/export/csv`, `${analysisId}.csv`),
+  exportValidationPackage: (analysisId: string) =>
+    downloadBlob(`/api/v1/analyses/${analysisId}/validation-package`, `${analysisId}_validation.json`),
+
+  // Permissions, KPIs, LLM Settings & Adapters
+  listPermissions: (projectId?: string) =>
+    request<any[]>(`/api/v1/permissions${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  upsertPermission: (body: any) =>
+    request<any>("/api/v1/permissions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  revokePermission: (grantId: string) =>
+    request<any>(`/api/v1/permissions/${grantId}/revoke`, { method: "POST" }),
+  permissionAudit: () => request<any[]>("/api/v1/permissions/audit"),
+
+  getKpis: (projectId?: string) =>
+    request<any>(`/api/v1/kpis${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  createCustomKpi: (body: any) =>
+    request<any>("/api/v1/kpis", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  getLlmSettings: () => request<any>("/api/v1/settings/llm"),
+  updateLlmSettings: (body: any) =>
+    request<any>("/api/v1/settings/llm", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  listAdapters: () => request<any[]>("/api/v1/adapters"),
+};

@@ -1,0 +1,205 @@
+version: "1.0"
+questions:
+  - question_id: "q_kpi_decline"
+    title: "Why did KPI / sales / ROAS decline?"
+    category: "Diagnostic"
+    keywords: ["why", "decline", "drop", "fell", "decrease", "worse", "roas", "sales", "november", "driver", "diagnose"]
+    candidate_methods: ["kpi_driver_decomposition", "period_comparison", "anomaly_detection"]
+    required_data: ["date", "at least one metric"]
+    alternatives: ["period_comparison", "descriptive_summary"]
+    expected_outputs: ["Mathematical component waterfall", "Mix-shift vs rate-change breakdown", "Ranked segment contributors", "Hypotheses to investigate"]
+    interpretation_guidance: "Separate exact mathematical component contributions and dimension mix shifts from external hypotheses."
+    follow_ups: ["Check creative fatigue in affected channels", "Inspect underperforming markets", "Run budget scenario reallocation"]
+    required_agency_level: "L0"
+
+  - question_id: "q_channel_drivers"
+    title: "Which variables or media channels have the strongest relationship with revenue?"
+    category: "Diagnostic"
+    keywords: ["strongest", "relationship", "influence", "drivers", "correlation", "channel", "impact", "affect", "importance"]
+    candidate_methods: ["correlation_matrix", "multiple_regression", "feature_importance", "mmm_adstock_saturation"]
+    required_data: ["numeric target", "numeric predictors"]
+    alternatives: ["descriptive_group_ranking"]
+    expected_outputs: ["Ranked correlation & mutual information table", "Regression / importance weights", "Multicollinearity diagnostics"]
+    interpretation_guidance: "Distinguish statistical association from causal incrementality; flag high VIF predictors."
+    follow_ups: ["Test lagged carryover effects", "Estimate saturation response curves", "Run Equation Discovery"]
+    required_agency_level: "L0"
+
+  - question_id: "q_diminishing_returns"
+    title: "Are there diminishing returns or saturation in a channel?"
+    category: "Prescriptive"
+    keywords: ["diminishing", "saturation", "curve", "marginal", "response curve", "efficient", "overinvested", "hill"]
+    candidate_methods: ["response_curve_fitting", "mmm_adstock_saturation", "equation_discovery"]
+    required_data: ["spend metric", "outcome metric"]
+    alternatives: ["polynomial_regression"]
+    expected_outputs: ["Fitted Hill/log/power saturation curves", "Marginal return at current spend", "Headroom before inflection"]
+    interpretation_guidance: "Compare current average spend against half-saturation point K and warn against extrapolating beyond observed spend range."
+    follow_ups: ["Transfer curve into Scenario Lab to reallocate budget", "Compare response curves across channels"]
+    required_agency_level: "L0"
+
+  - question_id: "q_seasonality_variance"
+    title: "How much variation is explained by seasonality and trend?"
+    category: "Diagnostic"
+    keywords: ["seasonality", "seasonal", "trend", "cycle", "decomposition", "holiday", "time pattern"]
+    candidate_methods: ["seasonal_decomposition", "time_series_forecast"]
+    required_data: ["date", "numeric metric", "min 14 periods"]
+    alternatives: ["period_comparison"]
+    expected_outputs: ["Trend, seasonal, and residual components", "Variance explained by seasonality (%)"]
+    interpretation_guidance: "Quantify share of variance attributable to recurring calendar cycles vs. underlying trend."
+    follow_ups: ["Generate forward forecast with intervals", "Detect structural breaks"]
+    required_agency_level: "L0"
+
+  - question_id: "q_underperforming_markets"
+    title: "Which markets, geographies, or segments are underperforming or represent growth?"
+    category: "Descriptive"
+    keywords: ["market", "dma", "geo", "geography", "region", "underperforming", "opportunity", "growth", "index", "segment"]
+    candidate_methods: ["geographic_opportunity", "descriptive_group_ranking", "audience_clustering"]
+    required_data: ["geography or dimension", "performance metrics"]
+    alternatives: ["descriptive_summary"]
+    expected_outputs: ["Indexed benchmark table", "Pareto / quadrant opportunity map", "Outlier market highlights"]
+    interpretation_guidance: "Compare volume share against efficiency index so small noisy markets do not distort priorities."
+    follow_ups: ["Diagnose KPI drivers in bottom markets", "Design a Geo-Lift test in representative DMAs"]
+    required_agency_level: "L0"
+
+  - question_id: "q_goal_seek_investment"
+    title: "How much investment is needed to grow sales/conversions by X%?"
+    category: "Prescriptive"
+    keywords: ["how much", "grow", "target", "goal", "achieve", "need to spend", "additional investment", "10%"]
+    candidate_methods: ["scenario_goal_seek", "response_curve_fitting", "budget_optimization"]
+    required_data: ["spend", "outcome metric"]
+    alternatives: ["linear_regression"]
+    expected_outputs: ["Required budget estimate", "Marginal return curve", "Confidence / sensitivity range"]
+    interpretation_guidance: "Flag if target requires extrapolating beyond historical maximum spend."
+    follow_ups: ["Open Scenario Lab to test channel constraints", "Run Monte Carlo uncertainty simulation"]
+    required_agency_level: "L0"
+
+  - question_id: "q_what_if_cut_reallocate"
+    title: "What happens if we reduce or shift channel investment?"
+    category: "Prescriptive"
+    keywords: ["what happens", "reduce", "increase", "shift", "reallocate", "cut", "scenario", "simulate", "optimize", "budget"]
+    candidate_methods: ["budget_optimization", "mmm_adstock_saturation", "response_curve_fitting"]
+    required_data: ["channel spend columns or channel dimension", "outcome metric"]
+    alternatives: ["descriptive_group_ranking"]
+    expected_outputs: ["Current vs proposed allocation", "Projected outcome delta", "Binding constraints & marginal returns"]
+    interpretation_guidance: "Clearly label scenario foundation (Assumption-based, Historical, or Model-based)."
+    follow_ups: ["Run Monte Carlo risk simulation", "Lock contractual minimums in Scenario Lab"]
+    required_agency_level: "L0"
+
+  - question_id: "q_creative_fatigue"
+    title: "Are campaigns or creative assets experiencing fatigue or deterioration?"
+    category: "Diagnostic"
+    keywords: ["fatigue", "creative", "asset", "wearout", "deteriorating", "ctr dropping", "ad decay"]
+    candidate_methods: ["creative_fatigue_analysis", "anomaly_detection"]
+    required_data: ["date", "creative", "impressions", "clicks or conversions"]
+    alternatives: ["period_comparison"]
+    expected_outputs: ["Per-creative efficiency slope over tenure", "Fatigue severity score", "Refresh prioritization list"]
+    interpretation_guidance: "Control for spend volume and audience frequency when diagnosing creative wearout."
+    follow_ups: ["Quantify ROAS impact of fatigued creatives", "Compare top-performing replacement assets"]
+    required_agency_level: "L0"
+
+  - question_id: "q_forecast_future"
+    title: "What are sales, conversions, or spend likely to be next quarter?"
+    category: "Predictive"
+    keywords: ["forecast", "predict", "next month", "next quarter", "projection", "exhaustion", "future", "likely to happen"]
+    candidate_methods: ["time_series_forecast", "ml_regression_forecast"]
+    required_data: ["date", "numeric target"]
+    alternatives: ["linear_regression"]
+    expected_outputs: ["Point forecast with 80%/95% intervals", "Chronological holdout MAPE/RMSE", "Model comparison"]
+    interpretation_guidance: "Report holdout backtest accuracy and note external shocks not captured in history."
+    follow_ups: ["Run scenario sensitivity around forecast assumptions", "Check structural breaks"]
+    required_agency_level: "L0"
+
+  - question_id: "q_lag_carryover"
+    title: "Do marketing investments have lagged or carryover effects?"
+    category: "Diagnostic"
+    keywords: ["lag", "carryover", "adstock", "delayed", "leading indicator", "weeks later"]
+    candidate_methods: ["lag_cross_correlation", "mmm_adstock_saturation"]
+    required_data: ["date", "predictor", "target"]
+    alternatives: ["correlation_matrix"]
+    expected_outputs: ["Cross-correlation by lag period", "Optimal lag & Adstock decay estimate"]
+    interpretation_guidance: "Distinguish genuine carryover from shared weekly seasonality."
+    follow_ups: ["Include optimal lag in Equation Discovery", "Fit Adstock-transformed MMM"]
+    required_agency_level: "L0"
+
+  - question_id: "q_equation_discovery"
+    title: "What mathematical equation best describes the relationship between variables?"
+    category: "Predictive"
+    keywords: ["equation", "formula", "symbolic", "mathematical relationship", "curve fit", "model comparison"]
+    candidate_methods: ["equation_discovery", "model_comparison_regression"]
+    required_data: ["dependent variable", "one or more independent variables"]
+    alternatives: ["multiple_regression"]
+    expected_outputs: ["Pareto front of equations (fit vs complexity)", "Holdout R2/RMSE", "Operating range", "Transferable Scenario Lab model"]
+    interpretation_guidance: "Favor parsimonious, stable equations with strong out-of-sample performance over overfit high-complexity expressions."
+    follow_ups: ["Transfer winning equation to Scenario Lab", "Run residual diagnostics"]
+    required_agency_level: "L0"
+
+  - question_id: "q_segmentation_clustering"
+    title: "Which customers, products, or markets behave similarly?"
+    category: "Descriptive"
+    keywords: ["cluster", "segment", "similar", "purchasing patterns", "rfm", "pca", "audience", "groupings", "personas"]
+    candidate_methods: ["audience_clustering", "rfm_clv_analysis"]
+    required_data: ["entity or dimension", "2+ numeric features"]
+    alternatives: ["descriptive_group_ranking"]
+    expected_outputs: ["Cluster profiles & sizes", "Silhouette quality score", "PCA 2D projection", "Distinguishing feature indices"]
+    interpretation_guidance: "Profile clusters in plain business language and verify cluster stability."
+    follow_ups: ["Estimate CLV by segment", "Map segments to Synthetic USA audience schema"]
+    required_agency_level: "L0"
+
+  - question_id: "q_experiment_evaluation"
+    title: "Did our A/B test, geo-lift, or marketing intervention actually work?"
+    category: "Evaluative"
+    keywords: ["experiment", "a/b", "ab test", "geo-lift", "geolift", "incremental", "causal", "did it work", "intervention", "lift", "synthetic control", "did"]
+    candidate_methods: ["ab_test_evaluation", "geolift_synthetic_control", "did_causal_evaluation", "propensity_causal_ate"]
+    required_data: ["treatment indicator or treated geo", "outcome metric"]
+    alternatives: ["period_comparison"]
+    expected_outputs: ["Incremental lift & confidence interval", "p-value / SRM / placebo diagnostics", "Incremental ROAS"]
+    interpretation_guidance: "Never claim causality if SRM or pre-period placebo diagnostics fail."
+    follow_ups: ["Calibrate MMM response curves with lift result", "Export Validation Handoff Package"]
+    required_agency_level: "L0"
+
+  - question_id: "q_customer_ltv_churn"
+    title: "What is customer lifetime value, retention, or churn risk?"
+    category: "Predictive"
+    keywords: ["clv", "ltv", "lifetime value", "churn", "retention", "survival", "cohort"]
+    candidate_methods: ["rfm_clv_analysis", "ml_classification_propensity"]
+    required_data: ["entity or cohort metrics", "revenue/conversions"]
+    alternatives: ["descriptive_summary"]
+    expected_outputs: ["Predicted LTV distribution", "Retention/survival curve", "High-risk churn cohort profile"]
+    interpretation_guidance: "Distinguish contractual subscription churn from non-contractual repeat inactivity."
+    follow_ups: ["Compare CAC against 12-month predicted LTV", "Target retention campaign to high-value at-risk cohort"]
+    required_agency_level: "L0"
+
+  - question_id: "q_anomaly_pacing"
+    title: "Are there anomalies, structural breaks, or budget pacing issues?"
+    category: "Diagnostic"
+    keywords: ["anomaly", "outlier", "spike", "structural break", "pacing", "unusual", "alert", "monitor"]
+    candidate_methods: ["anomaly_detection", "structural_break_detection"]
+    required_data: ["date", "numeric metric"]
+    alternatives: ["descriptive_summary"]
+    expected_outputs: ["Timestamped anomalies with z-score/IQR severity", "Structural change points", "Data quality vs operational cause flag"]
+    interpretation_guidance: "Verify data completeness before treating a drop as a genuine business anomaly."
+    follow_ups: ["Run KPI driver decomposition on anomalous period", "Save as recurring Blueprint"]
+    required_agency_level: "L0"
+
+  - question_id: "q_reach_frequency"
+    title: "Are we over-serving frequency or missing incremental reach?"
+    category: "Evaluative"
+    keywords: ["reach", "frequency", "overlap", "waste", "cap", "deduplicated", "cross-media"]
+    candidate_methods: ["reach_frequency_analysis"]
+    required_data: ["impressions", "reach", "spend"]
+    alternatives: ["descriptive_group_ranking"]
+    expected_outputs: ["Effective vs wasted frequency bands", "Cost per incremental reach", "Optimal frequency cap recommendation"]
+    interpretation_guidance: "Cross-channel deduplication uses statistical overlap models unless entity-level clean room logs are present."
+    follow_ups: ["Check creative fatigue at high frequency", "Reallocate over-frequency spend in Scenario Lab"]
+    required_agency_level: "L0"
+
+  - question_id: "q_general_discover"
+    title: "What else should I know about this dataset?"
+    category: "Diagnostic"
+    keywords: ["what else", "discover", "insights", "interesting", "hidden", "overview", "explore", "surprise"]
+    candidate_methods: ["discovery_engine_scan", "descriptive_summary"]
+    required_data: ["any dataset"]
+    alternatives: ["descriptive_summary"]
+    expected_outputs: ["Ranked discoveries across anomalies, nonlinearities, lags, saturation, geography, and Simpson's paradox"]
+    interpretation_guidance: "Rank findings by magnitude, stability, business relevance, and actionability."
+    follow_ups: ["Deep-dive top discovery in Analysis Studio", "Simulate impact in Scenario Lab"]
+    required_agency_level: "L0"

@@ -1,0 +1,97 @@
+version: "1.0"
+blueprints:
+  - id: "bp_01_dataset_assessment"
+    name: "01. Automated Dataset Assessment"
+    category: "Descriptive"
+    description: "End-to-end summary statistics, portfolio KPIs, distributions, and data quality audit."
+    method_id: "descriptive_summary"
+    default_params: { top_n: 15 }
+    required_concepts: []
+
+  - id: "bp_02_weekly_performance"
+    name: "02. Weekly / Monthly Campaign Performance Review"
+    category: "Descriptive"
+    description: "Period-over-period KPI tracking with properly recalculated ratio totals and trend trajectory."
+    method_id: "period_comparison"
+    default_params: { grain: "month" }
+    required_concepts: ["date"]
+
+  - id: "bp_03_kpi_driver_investigation"
+    name: "03. Automated KPI Driver Investigation"
+    category: "Diagnostic"
+    description: "Exact mathematical LMDI component decomposition and dimension mix-shift vs rate-change reconciliation."
+    method_id: "kpi_driver_decomposition"
+    default_params: { target_kpi: "roas", comparison_period: "auto_latest_or_worst" }
+    required_concepts: ["date", "revenue", "spend"]
+
+  - id: "bp_04_correlation_discovery"
+    name: "04. Correlation & Relationship Discovery"
+    category: "Diagnostic"
+    description: "Pearson, Spearman, Kendall, Mutual Information, and VIF multicollinearity diagnostics."
+    method_id: "correlation_matrix"
+    default_params: { include_mutual_info: true, include_vif: true }
+    required_concepts: []
+
+  - id: "bp_05_pacing_anomaly"
+    name: "05. Budget Pacing & Anomaly Detection"
+    category: "Diagnostic"
+    description: "Robust MAD z-score anomaly detection and structural break screening across time."
+    method_id: "anomaly_detection"
+    default_params: { z_threshold: 2.5 }
+    required_concepts: ["date"]
+
+  - id: "bp_06_revenue_forecast"
+    name: "06. Revenue & Conversion Forecasting"
+    category: "Predictive"
+    description: "Chronological holdout comparison of Seasonal Naive, Holt-Winters ETS, and ARIMA with 90% prediction intervals."
+    method_id: "time_series_forecast"
+    default_params: { horizon: 12 }
+    required_concepts: ["date"]
+
+  - id: "bp_07_response_curve"
+    name: "07. Investment Response Curve & Saturation Analysis"
+    category: "Prescriptive"
+    description: "Compare Hill, Logarithmic, Power, and Linear response curves to detect diminishing returns and marginal ROAS."
+    method_id: "response_curve_fitting"
+    default_params: {}
+    required_concepts: ["revenue"]
+
+  - id: "bp_08_creative_fatigue"
+    name: "08. Creative Performance & Fatigue Audit"
+    category: "Diagnostic"
+    description: "Track CTR decay slopes over active creative tenure to prioritize asset refreshes."
+    method_id: "creative_fatigue_analysis"
+    default_params: {}
+    required_concepts: ["date", "creative", "clicks", "impressions"]
+
+  - id: "bp_09_geographic_opportunity"
+    name: "09. Geographic Opportunity & Headroom Analysis"
+    category: "Descriptive"
+    description: "Classify DMAs/markets into Scale Leaders, High-Efficiency Headroom, and Underperforming Heavy Spend."
+    method_id: "geographic_opportunity"
+    default_params: {}
+    required_concepts: ["geography", "revenue", "spend"]
+
+  - id: "bp_10_mmm_saturation"
+    name: "10. Marketing Mix Modeling & Marginal ROAS"
+    category: "Evaluative"
+    description: "Adstock carryover + Hill saturation decomposition producing Scenario Lab ready response curves."
+    method_id: "mmm_adstock_saturation"
+    default_params: {}
+    required_concepts: ["date", "revenue"]
+
+  - id: "bp_11_equation_discovery"
+    name: "11. Symbolic & Nonlinear Equation Discovery"
+    category: "Predictive"
+    description: "Discover Pareto-optimal mathematical equations with lags, transforms, and bootstrap stability."
+    method_id: "equation_discovery"
+    default_params: { max_complexity: 5, max_lag: 1, allow_interactions: true }
+    required_concepts: []
+
+  - id: "bp_12_audience_segmentation"
+    name: "12. Audience & Market Segmentation (Clustering + PCA)"
+    category: "Descriptive"
+    description: "Discover distinct peer groups with silhouette quality validation and 2D PCA projections."
+    method_id: "audience_clustering"
+    default_params: { algorithm: "kmeans", n_clusters: 4 }
+    required_concepts: []

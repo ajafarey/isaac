@@ -1,0 +1,19 @@
+services:
+  isaac-backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    ports:
+      - "8010:8010"
+    volumes:
+      - isaac_data:/app/data
+    environment:
+      - ISAAC_LLM_PROVIDER=${ISAAC_LLM_PROVIDER:-gemini}
+      - ISAAC_LLM_MODEL=${ISAAC_LLM_MODEL:-gemini-2.5-flash}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+    restart: unless-stopped
+
+volumes:
+  isaac_data:

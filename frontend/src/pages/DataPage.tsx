@@ -1,0 +1,551 @@
+import React, { useEffect, useState } from "react";
+import { AlertTriangle, Check, Database, GitMerge, Search, Trash2, Upload } from "lucide-react";
+import { api } from "../services/api";
+
+interface DataPageProps {
+  projectId: string;
+  datasets: any[];
+  activeDatasetId: string | null;
+  registries: any;
+  onSelectDataset: (id: string) => void;
+  onRefresh: () => Promise<void>;
+  onNavigate: (tab: string) => void;
+}
+
+export const DataPage: React.FC<DataPageProps> = ({
+  projectId,
+  datasets,
+  activeDatasetId,
+  registries,
+  onSelectDataset,
+  onRefresh,
+  onNavigate,
+}) => {
+  const [subTab, setSubTab] = useState<"preview" | "profile" | "mappings" | "join">("preview");
+  const [detail, setDetail] = useState<any>(null);
+  const [rowsPage, setRowsPage] = useState<any>(null);
+  const [offset, setOffset] = useState(0);
+  const [sortBy, setSortBy] = useState<string>("");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [search, setSearch] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [mappingEdits, setMappingEdits] = useState<any[]>([]);
+  const [mappingSaved, setMappingSaved] = useState(false);
+
+  // Join builder state
+  const [rightDsId, setRightDsId] = useState<string>("");
+  const [rightDetail, setRightDetail] = useState<any>(null);
+  const [leftKey, setLeftKey] = useState<string>("");
+  const [rightKey, setRightKey] = useState<string>("");
+  const [joinType, setJoinType] = useState("left");
+  const [aggRight, setAggRight] = useState(false);
+  const [joinAudit, setJoinAudit] = useState<any>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeDatasetId) {
+      setDetail(null);
+      return;
+    }
+    api.getDataset(activeDatasetId).then((d) => {
+      setDetail(d);
+      setMappingEdits(d.mappings || []);
+      setOffset(0);
+      if (d.profile?.columns?.length) setLeftKey(d.profile.columns[0].name);
+    });
+  }, [activeDatasetId]);
+
+  useEffect(() => {
+    if (!activeDatasetId || subTab !== "preview") return;
+    api
+      .getDatasetRows(activeDatasetId, { offset, limit: 50, sort_by: sortBy || undefined, sort_dir: sortDir, search: search || undefined })
+      .then(setRowsPage);
+  }, [activeDatasetId, subTab, offset, sortBy, sortDir, search]);
+
+  useEffect(() => {
+    if (!rightDsId) {
+      setRightDetail(null);
+      return;
+    }
+    api.getDataset(rightDsId).then((d) => {
+      setRightDetail(d);
+      if (d.profile?.columns?.length) setRightKey(d.profile.columns[0].name);
+    });
+  }, [rightDsId]);
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const ds = await api.uploadDataset(projectId, file);
+      await onRefresh();
+      onSelectDataset(ds.id);
+      setSubTab("profile");
+    } catch (err: any) {
+      setUploadError(err.message);
+    } finally {
+      setUploading(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleSaveMappings = async () => {
+    if (!activeDatasetId) return;
+    await api.updateMappings(activeDatasetId, mappingEdits, true);
+    setMappingSaved(true);
+    setTimeout(() => setMappingSaved(false), 2500);
+    const refreshed = await api.getDataset(activeDatasetId);
+    setDetail(refreshed);
+  };
+
+  const handleRunJoin = async (materialize: boolean) => {
+    if (!activeDatasetId || !rightDsId || !leftKey || !rightKey) return;
+    setJoinError(null);
+    try {
+      const res = await api.joinDatasets({
+        left_dataset_id: activeDatasetId,
+        right_dataset_id: rightDsId,
+        left_keys: [leftKey],
+        right_keys: [rightKey],
+        join_type: joinType,
+        aggregate_right_before_join: aggRight,
+        materialize,
+      });
+      setJoinAudit(res);
+      if (materialize && res.materialized_dataset) {
+        await onRefresh();
+        onSelectDataset(res.materialized_dataset.id);
+        setSubTab("preview");
+      }
+    } catch (err: any) {
+      setJoinError(err.message);
+    }
+  };
+
+  const conceptOptions = ["unmapped", "channel_spend", ...Object.keys(registries?.semantic_concepts || {})];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div>
+          <h2 className="text-lg font-semibold text-[#0F2942]">Data Management & Preparation</h2>
+          <p className="text-xs text-slate-600">
+            Upload CSV, XLSX, XLS, JSON, or Parquet (50k–1M+ rows via DuckDB/Parquet), verify semantic mappings, and audit joins.
+          </p>
+        </div>
+        <label className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#1D4ED8] text-white rounded hover:bg-blue-800">
+          <Upload className="w-3.5 h-3.5" /> {uploading ? "Ingesting..." : "Upload Dataset"}
+          <input type="file" accept=".csv,.xlsx,.xls,.json,.parquet" onChange={handleUpload} className="hidden" />
+        </label>
+      </div>
+
+      {uploadError && (
+        <div className="text-xs text-rose-800 bg-rose-50 border border-rose-200 p-2.5 rounded">{uploadError}</div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+        {/* Dataset Selector Sidebar */}
+        <div className="bg-white border border-slate-200 rounded-md p-3 space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Project Datasets ({datasets.length})</div>
+          {datasets.map((d) => (
+            <div
+              key={d.id}
+              onClick={() => onSelectDataset(d.id)}
+              className={`cursor-pointer p-2.5 rounded border text-xs transition ${
+                d.id === activeDatasetId
+                  ? "bg-blue-50/70 border-blue-500 text-[#0F2942]"
+                  : "bg-white border-slate-200 hover:bg-slate-50 text-slate-700"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-1">
+                <span className="font-semibold leading-tight break-words">{d.name}</span>
+                <button
+                  type="button"
+                  title="Delete dataset"
+                  onClick={async (ev) => {
+                    ev.stopPropagation();
+                    await api.deleteDataset(d.id);
+                    await onRefresh();
+                  }}
+                  className="text-slate-400 hover:text-rose-600 p-0.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="text-[11px] text-slate-500 tabular-nums mt-1">
+                {d.row_count.toLocaleString()} rows × {d.column_count} cols
+              </div>
+              {d.date_min && (
+                <div className="text-[10px] text-slate-400 tabular-nums">
+                  {d.date_min} → {d.date_max} ({d.inferred_frequency || "time"})
+                </div>
+              )}
+            </div>
+          ))}
+          {datasets.length === 0 && (
+            <div className="text-xs text-slate-400 py-6 text-center">Upload a file or load a benchmark from Home.</div>
+          )}
+        </div>
+
+        {/* Main Dataset Inspector */}
+        <div className="lg:col-span-3 bg-white border border-slate-200 rounded-md overflow-hidden">
+          {!detail ? (
+            <div className="p-10 text-center text-xs text-slate-500">Select or upload a dataset to inspect.</div>
+          ) : (
+            <>
+              <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  {[
+                    { id: "preview", label: "Data Preview" },
+                    { id: "profile", label: `Quality Profile (${detail.profile?.quality_warnings?.length || 0})` },
+                    { id: "mappings", label: "Semantic Mapping" },
+                    { id: "join", label: "Audited Join Builder" },
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setSubTab(t.id as any)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded ${
+                        subTab === t.id ? "bg-[#0F2942] text-white" : "text-slate-600 hover:bg-slate-200/70"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate("explore")}
+                  className="text-xs font-medium text-[#1D4ED8] hover:underline inline-flex items-center gap-1"
+                >
+                  <Database className="w-3.5 h-3.5" /> Open in Explore →
+                </button>
+              </div>
+
+              {/* Subtab 1: Server-Paginated Preview */}
+              {subTab === "preview" && rowsPage && (
+                <div className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                      <input
+                        value={search}
+                        onChange={(e) => {
+                          setSearch(e.target.value);
+                          setOffset(0);
+                        }}
+                        placeholder="Filter rows server-side..."
+                        className="pl-8 pr-3 py-1 text-xs border border-slate-300 rounded w-64"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-slate-600 tabular-nums">
+                      <span>
+                        Showing {offset + 1}–{Math.min(offset + 50, rowsPage.total_rows)} of {rowsPage.total_rows.toLocaleString()}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={offset === 0}
+                        onClick={() => setOffset(Math.max(0, offset - 50))}
+                        className="px-2 py-1 border border-slate-300 rounded disabled:opacity-40"
+                      >
+                        Prev
+                      </button>
+                      <button
+                        type="button"
+                        disabled={offset + 50 >= rowsPage.total_rows}
+                        onClick={() => setOffset(offset + 50)}
+                        className="px-2 py-1 border border-slate-300 rounded disabled:opacity-40"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto max-h-[460px] border border-slate-200 rounded">
+                    <table className="w-full text-xs text-left border-collapse">
+                      <thead className="bg-slate-50 sticky top-0 border-b border-slate-200">
+                        <tr>
+                          {rowsPage.columns.map((c: string) => (
+                            <th
+                              key={c}
+                              onClick={() => {
+                                if (sortBy === c) setSortDir(sortDir === "asc" ? "desc" : "asc");
+                                else {
+                                  setSortBy(c);
+                                  setSortDir("desc");
+                                }
+                              }}
+                              className="cursor-pointer px-3 py-2 font-semibold text-slate-700 hover:text-blue-700 whitespace-nowrap"
+                            >
+                              {c} {sortBy === c ? (sortDir === "asc" ? "↑" : "↓") : ""}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 tabular-nums">
+                        {rowsPage.rows.map((r: any, idx: number) => (
+                          <tr key={idx} className="hover:bg-blue-50/30">
+                            {rowsPage.columns.map((c: string) => (
+                              <td key={c} className="px-3 py-1.5 whitespace-nowrap text-slate-700">
+                                {r[c] === null || r[c] === undefined ? <span className="text-slate-300">null</span> : String(r[c])}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Subtab 2: §6.2 Data Quality Profile */}
+              {subTab === "profile" && (
+                <div className="p-4 space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                      <div className="text-slate-500">Rows</div>
+                      <div className="text-base font-semibold text-[#0F2942] tabular-nums">{detail.profile.row_count.toLocaleString()}</div>
+                    </div>
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                      <div className="text-slate-500">Duplicate Rows</div>
+                      <div className="text-base font-semibold text-[#0F2942] tabular-nums">{detail.profile.duplicate_rows.toLocaleString()}</div>
+                    </div>
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                      <div className="text-slate-500">Missing Date Periods</div>
+                      <div className="text-base font-semibold text-[#0F2942] tabular-nums">{detail.profile.time_profile?.missing_periods_count || 0}</div>
+                    </div>
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                      <div className="text-slate-500">Frequency</div>
+                      <div className="text-base font-semibold text-[#0F2942]">{detail.profile.time_profile?.inferred_frequency || "Non-temporal"}</div>
+                    </div>
+                  </div>
+
+                  {detail.profile.quality_warnings?.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold uppercase text-slate-500">Data Quality Warnings</div>
+                      {detail.profile.quality_warnings.map((w: any, i: number) => (
+                        <div key={i} className="flex items-start gap-2 text-xs bg-amber-50 border border-amber-200 text-amber-900 px-3 py-1.5 rounded">
+                          <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-600" />
+                          <span>{w.message}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto border border-slate-200 rounded">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 border-b border-slate-200">
+                        <tr>
+                          <th className="px-3 py-2">Column</th>
+                          <th className="px-3 py-2">Role</th>
+                          <th className="px-3 py-2">Missing %</th>
+                          <th className="px-3 py-2">Distinct</th>
+                          <th className="px-3 py-2">Mean / Min / Max</th>
+                          <th className="px-3 py-2">Outliers (3×IQR)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 tabular-nums">
+                        {detail.profile.columns.map((c: any) => (
+                          <tr key={c.name}>
+                            <td className="px-3 py-1.5 font-medium text-slate-800">{c.name}</td>
+                            <td className="px-3 py-1.5">{c.inferred_role}</td>
+                            <td className="px-3 py-1.5">{c.missing_pct}%</td>
+                            <td className="px-3 py-1.5">{c.distinct_count.toLocaleString()}</td>
+                            <td className="px-3 py-1.5">
+                              {c.inferred_role === "numeric" && c.mean !== undefined
+                                ? `${c.mean.toLocaleString()} (${c.min.toLocaleString()} – ${c.max.toLocaleString()})`
+                                : c.min
+                                ? `${c.min} → ${c.max}`
+                                : "—"}
+                            </td>
+                            <td className="px-3 py-1.5">{c.outlier_count ?? "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Subtab 3: §6.3 Semantic Mapping */}
+              {subTab === "mappings" && (
+                <div className="p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs text-slate-600">
+                      Confirm or modify standardized marketing/business field mappings. Confirmed mappings persist for future uploads.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleSaveMappings}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#0F2942] text-white rounded hover:bg-slate-800"
+                    >
+                      <Check className="w-3.5 h-3.5" /> {mappingSaved ? "Saved!" : "Confirm & Save Mappings"}
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto border border-slate-200 rounded">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 border-b border-slate-200">
+                        <tr>
+                          <th className="px-3 py-2">Source Column</th>
+                          <th className="px-3 py-2">Standardized Concept</th>
+                          <th className="px-3 py-2">Confidence</th>
+                          <th className="px-3 py-2">Confirmed</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {mappingEdits.map((m, idx) => (
+                          <tr key={m.source_column}>
+                            <td className="px-3 py-1.5 font-mono text-[11px] text-slate-800">{m.source_column}</td>
+                            <td className="px-3 py-1.5">
+                              <select
+                                value={m.standard_field}
+                                onChange={(e) => {
+                                  const next = [...mappingEdits];
+                                  next[idx] = { ...m, standard_field: e.target.value, confirmed: true };
+                                  setMappingEdits(next);
+                                }}
+                                className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
+                              >
+                                {conceptOptions.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="px-3 py-1.5 tabular-nums">{Math.round((m.confidence || 0) * 100)}%</td>
+                            <td className="px-3 py-1.5">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(m.confirmed)}
+                                onChange={(e) => {
+                                  const next = [...mappingEdits];
+                                  next[idx] = { ...m, confirmed: e.target.checked };
+                                  setMappingEdits(next);
+                                }}
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Subtab 4: §6.4 Audited Join Builder */}
+              {subTab === "join" && (
+                <div className="p-4 space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs bg-slate-50 p-3 rounded border border-slate-200">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Right Dataset</label>
+                      <select
+                        value={rightDsId}
+                        onChange={(e) => setRightDsId(e.target.value)}
+                        className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="">Select dataset...</option>
+                        {datasets
+                          .filter((d) => d.id !== activeDatasetId)
+                          .map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Left Join Key</label>
+                      <select value={leftKey} onChange={(e) => setLeftKey(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                        {detail.profile.columns.map((c: any) => (
+                          <option key={c.name} value={c.name}>{c.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Right Join Key</label>
+                      <select value={rightKey} onChange={(e) => setRightKey(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                        {(rightDetail?.profile?.columns || []).map((c: any) => (
+                          <option key={c.name} value={c.name}>{c.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Join Type</label>
+                      <select value={joinType} onChange={(e) => setJoinType(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                        <option value="left">LEFT JOIN</option>
+                        <option value="inner">INNER JOIN</option>
+                        <option value="outer">FULL OUTER</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <label className="inline-flex items-center gap-2 text-slate-700">
+                      <input type="checkbox" checked={aggRight} onChange={(e) => setAggRight(e.target.checked)} />
+                      Aggregate right dataset by join key before joining (prevents 1:N / N:M metric inflation)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleRunJoin(false)}
+                        disabled={!rightDsId}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 text-slate-800 font-medium rounded hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <GitMerge className="w-3.5 h-3.5" /> Audit & Preview Join
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRunJoin(true)}
+                        disabled={!rightDsId}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1D4ED8] text-white font-medium rounded hover:bg-blue-800 disabled:opacity-50"
+                      >
+                        Materialize Joined Dataset
+                      </button>
+                    </div>
+                  </div>
+
+                  {joinError && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 p-2 rounded">{joinError}</div>}
+
+                  {joinAudit && (
+                    <div className="space-y-3 border-t border-slate-200 pt-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
+                        <div className="p-2 bg-slate-50 border border-slate-200 rounded">
+                          <div className="text-slate-500">Cardinality</div>
+                          <div className="font-semibold text-[#0F2942]">{joinAudit.cardinality}</div>
+                        </div>
+                        <div className="p-2 bg-slate-50 border border-slate-200 rounded">
+                          <div className="text-slate-500">Match Rate</div>
+                          <div className="font-semibold text-[#0F2942]">{joinAudit.match_rate_pct}%</div>
+                        </div>
+                        <div className="p-2 bg-slate-50 border border-slate-200 rounded">
+                          <div className="text-slate-500">Result Rows</div>
+                          <div className="font-semibold text-[#0F2942]">{joinAudit.result_rows.toLocaleString()} ({joinAudit.row_delta >= 0 ? "+" : ""}{joinAudit.row_delta.toLocaleString()})</div>
+                        </div>
+                        <div className="p-2 bg-slate-50 border border-slate-200 rounded">
+                          <div className="text-slate-500">Inflation Risk</div>
+                          <div className={`font-semibold ${joinAudit.has_inflation_risk ? "text-rose-700" : "text-emerald-700"}`}>
+                            {joinAudit.has_inflation_risk ? "WARNING" : "Safe"}
+                          </div>
+                        </div>
+                      </div>
+
+                      {joinAudit.inflation_warnings?.map((w: string, i: number) => (
+                        <div key={i} className="flex items-start gap-2 text-xs bg-rose-50 border border-rose-200 text-rose-900 px-3 py-2 rounded">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                          <span>{w}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
