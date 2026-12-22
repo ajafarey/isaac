@@ -106,8 +106,8 @@ export default function App() {
               I
             </div>
             <div>
-              <div className="text-sm font-bold tracking-wide text-white leading-none">ISAAC</div>
-              <div className="text-[10px] text-blue-200/80 mt-0.5">Decision Intelligence</div>
+              <div className="text-sm font-bold tracking-wide text-white leading-none">Isaac</div>
+              <div className="text-[10px] text-blue-200/80 mt-0.5">Always On Analytics</div>
             </div>
           </div>
         </div>

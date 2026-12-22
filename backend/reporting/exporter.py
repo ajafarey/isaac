@@ -189,7 +189,7 @@ def export_analysis_excel(
 
 def export_analysis_pptx(
     analysis_ids: list[str],
-    title: str = "Isaac Decision Intelligence Brief",
+    title: str = "Isaac — Always On Analytics Brief",
     audience: str = "Executive",
     commentary: str = "",
     brand_name: str = "Isaac Analytics",
