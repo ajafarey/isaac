@@ -16,6 +16,7 @@ frontend/dist/
 data/projects/
 data/isaac.db*
 *.log
+documentation/ISAAC_CODE_AUDIT_BUNDLE.md
 
 # OS
 .DS_Store
