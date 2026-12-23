@@ -9,6 +9,25 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
+def _load_local_dotenv() -> None:
+    """Load unprefixed variables (e.g. GEMINI_API_KEY) from local gitignored .env without overriding host env."""
+    env_file = ROOT_DIR / ".env"
+    if not env_file.exists():
+        return
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k and v and k not in os.environ:
+            os.environ[k] = v
+
+
+_load_local_dotenv()
+
+
 class IsaacSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="ISAAC_",

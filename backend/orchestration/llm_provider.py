@@ -88,7 +88,8 @@ class LLMClient:
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key)
+            use_vertex = os.getenv("ISAAC_GEMINI_VERTEXAI", "").strip().lower() in ("1", "true", "yes")
+            client = genai.Client(vertexai=True, api_key=api_key) if use_vertex else genai.Client(api_key=api_key)
             resp = client.models.generate_content(
                 model=model or "gemini-2.5-flash",
                 contents=prompt_text,
