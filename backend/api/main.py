@@ -261,7 +261,7 @@ class ReportExportReq(BaseModel):
 
 class LLMConfigReq(BaseModel):
     provider: str = "gemini"
-    model: str = "gemini-2.5-flash"
+    model: str = "gemini-3.8-flash"
     ollama_base_url: str = "http://127.0.0.1:11434"
 
 
@@ -784,6 +784,11 @@ def get_llm_settings() -> dict[str, Any]:
         "ollama_base_url": cfg["ollama_base_url"],
         "allow_raw_rows": cfg["allow_raw_rows"],
     }
+
+
+@app.get("/api/v1/settings/llm/models")
+def get_llm_models() -> dict[str, Any]:
+    return {"models": llm_client.list_available_models()}
 
 
 @app.put("/api/v1/settings/llm")

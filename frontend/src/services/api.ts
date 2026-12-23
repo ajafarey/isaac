@@ -263,6 +263,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
   getLlmSettings: () => request<any>("/api/v1/settings/llm"),
+  getLlmModels: () => request<{ models: string[] }>("/api/v1/settings/llm/models"),
   updateLlmSettings: (body: any) =>
     request<any>("/api/v1/settings/llm", {
       method: "PUT",

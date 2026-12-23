@@ -15,11 +15,36 @@ from backend.core.privacy import sanitize_outbound_payload
 from backend.storage.database import db
 
 
+GEMINI_RECOMMENDED_MODELS = [
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-4-helium",
+    "gemini-4-carbon",
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
+    "gemini-4-argon",
+]
+
+GEMINI_FALLBACK_CHAIN = [
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+]
+
+
 class LLMClient:
     def get_active_config(self) -> dict[str, Any]:
         saved = db.get_setting("llm_config", {}) or {}
         provider = saved.get("provider") or os.getenv("ISAAC_LLM_PROVIDER") or settings.llm_provider
         model = saved.get("model") or os.getenv("ISAAC_LLM_MODEL") or settings.llm_model
+        # Auto-upgrade legacy 2.5 default to Gemini 3.8 Flash
+        if provider == "gemini" and model in ("gemini-2.5-flash", "gemini-2.0-flash", ""):
+            model = settings.llm_model
 
         # P0 #12: Read API credentials exclusively from backend environment variables / secrets manager
         api_key: str | None = None
@@ -90,16 +115,28 @@ class LLMClient:
 
             use_vertex = os.getenv("ISAAC_GEMINI_VERTEXAI", "").strip().lower() in ("1", "true", "yes")
             client = genai.Client(vertexai=True, api_key=api_key) if use_vertex else genai.Client(api_key=api_key)
-            resp = client.models.generate_content(
-                model=model or "gemini-2.5-flash",
-                contents=prompt_text,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    response_mime_type="application/json",
-                    temperature=0.1,
-                ),
-            )
-            return json.loads(resp.text)
+            candidates = list(dict.fromkeys([model or settings.llm_model] + GEMINI_FALLBACK_CHAIN))
+            last_exc: Exception | None = None
+            for cand_model in candidates:
+                try:
+                    resp = client.models.generate_content(
+                        model=cand_model,
+                        contents=prompt_text,
+                        config=types.GenerateContentConfig(
+                            system_instruction=system_prompt,
+                            response_mime_type="application/json",
+                            temperature=0.1,
+                        ),
+                    )
+                    return json.loads(resp.text)
+                except Exception as exc:
+                    last_exc = exc
+                    # Don't spam retries on billing/auth errors (401/402/403)
+                    err_str = str(exc)
+                    if any(code in err_str for code in ("401", "402", "403", "RESOURCE_EXHAUSTED", "PERMISSION_DENIED")):
+                        raise
+            if last_exc:
+                raise last_exc
 
         if provider == "openai":
             with httpx.Client(timeout=25.0) as client:
@@ -158,6 +195,27 @@ class LLMClient:
                 return json.loads(r.json()["message"]["content"])
 
         return None
+
+    def list_available_models(self) -> list[str]:
+        """Return live Gemini 3.5+ / 4.x models from the API when reachable, or curated presets offline."""
+        cfg = self.get_active_config()
+        if cfg["provider"] == "gemini" and cfg["has_api_key"]:
+            try:
+                from google import genai
+
+                use_vertex = os.getenv("ISAAC_GEMINI_VERTEXAI", "").strip().lower() in ("1", "true", "yes")
+                client = genai.Client(vertexai=True, api_key=cfg["api_key"]) if use_vertex else genai.Client(api_key=cfg["api_key"])
+                discovered = []
+                for m in client.models.list():
+                    nm = getattr(m, "name", "").replace("models/", "")
+                    if any(nm.startswith(p) for p in ("gemini-3.5", "gemini-3.6", "gemini-3.7", "gemini-3.8", "gemini-3.9", "gemini-4")):
+                        if "image" not in nm and "embedding" not in nm:
+                            discovered.append(nm)
+                if discovered:
+                    return list(dict.fromkeys([cfg["model"]] + sorted(discovered, reverse=True)))
+            except Exception:
+                pass
+        return list(GEMINI_RECOMMENDED_MODELS)
 
     def generate_json(self, system_prompt: str, user_payload: dict[str, Any]) -> dict[str, Any] | None:
         """Backward-compatible wrapper returning only the parsed JSON (still strictly privacy-filtered)."""

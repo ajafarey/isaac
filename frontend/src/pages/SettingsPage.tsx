@@ -7,7 +7,19 @@ interface SettingsPageProps {
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
-  const [llm, setLlm] = useState<any>({ provider: "gemini", model: "gemini-2.5-flash", api_key: "", ollama_base_url: "http://127.0.0.1:11434" });
+  const [llm, setLlm] = useState<any>({ provider: "gemini", model: "gemini-3.8-flash", ollama_base_url: "http://127.0.0.1:11434" });
+  const [llmModels, setLlmModels] = useState<string[]>([
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-4-helium",
+    "gemini-4-carbon",
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
+    "gemini-4-argon",
+  ]);
   const [llmSaved, setLlmSaved] = useState(false);
   const [grants, setGrants] = useState<any[]>([]);
   const [audit, setAudit] = useState<any[]>([]);
@@ -27,14 +39,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
   const [kpiFormula, setKpiFormula] = useState("(SUM(revenue) - SUM(spend)) / SUM(spend)");
 
   const loadAll = async () => {
-    const [l, g, au, ad, kp] = await Promise.all([
+    const [l, mRes, g, au, ad, kp] = await Promise.all([
       api.getLlmSettings(),
+      api.getLlmModels().catch(() => ({ models: [] })),
       api.listPermissions(projectId),
       api.permissionAudit(),
       api.listAdapters(),
       api.getKpis(projectId),
     ]);
-    setLlm({ ...l, api_key: "" });
+    setLlm({ ...l });
+    if (mRes?.models?.length) setLlmModels(mRes.models);
     setGrants(g);
     setAudit(au);
     setAdapters(ad);
@@ -210,8 +224,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] text-slate-600 mb-1">Model Name</label>
-              <input value={llm.model || ""} onChange={(e) => setLlm({ ...llm, model: e.target.value })} className="w-full px-2 py-1.5 border border-slate-300 rounded" />
+              <label className="block text-[11px] text-slate-600 mb-1">Model Name (Gemini 3.5+ / 4.x)</label>
+              {llm.provider === "gemini" ? (
+                <select
+                  value={llm.model || "gemini-3.8-flash"}
+                  onChange={(e) => setLlm({ ...llm, model: e.target.value })}
+                  className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                >
+                  {Array.from(new Set([llm.model || "gemini-3.8-flash", ...llmModels])).map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input value={llm.model || ""} onChange={(e) => setLlm({ ...llm, model: e.target.value })} className="w-full px-2 py-1.5 border border-slate-300 rounded" />
+              )}
             </div>
           </div>
           <div className="p-2.5 rounded border border-slate-200 bg-slate-50 text-[11px] text-slate-700">

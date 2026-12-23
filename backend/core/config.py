@@ -44,9 +44,9 @@ class IsaacSettings(BaseSettings):
     sample_data_dir: Path = ROOT_DIR / "sample_data"
     frontend_dist_dir: Path = ROOT_DIR / "frontend" / "dist"
 
-    # LLM Provider settings (provider-independent; Gemini default)
+    # LLM Provider settings (provider-independent; Gemini 3.5+ / 3.8 Flash default)
     llm_provider: str = "gemini"  # gemini | openai | anthropic | ollama | deterministic
-    llm_model: str = "gemini-2.5-flash"
+    llm_model: str = "gemini-3.8-flash"
     gemini_api_key: str | None = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     openai_api_key: str | None = os.getenv("OPENAI_API_KEY")
     anthropic_api_key: str | None = os.getenv("ANTHROPIC_API_KEY")
