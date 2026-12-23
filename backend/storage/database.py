@@ -13,7 +13,6 @@ from backend.core.models import utc_now_iso
 
 
 SCHEMA_SQL = """
-PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
 
 CREATE TABLE IF NOT EXISTS projects (
@@ -223,6 +222,12 @@ class MetadataDB:
 
     def _init_schema(self) -> None:
         with self.connect() as conn:
+            if settings.storage_mode == "gcs_mount":
+                # Cloud Run GCS FUSE volumes do not support WAL -shm shared memory locks; use DELETE journal mode
+                conn.execute("PRAGMA journal_mode=DELETE;")
+                conn.execute("PRAGMA synchronous=NORMAL;")
+            else:
+                conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(SCHEMA_SQL)
 
     def _seed_defaults(self) -> None:

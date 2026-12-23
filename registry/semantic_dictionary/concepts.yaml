@@ -169,3 +169,45 @@ concepts:
     aggregation: "none"
     synonyms: ["treatment", "is_treated", "test_group", "variant", "exposed", "experiment_group"]
     description: "Treatment vs. control assignment for A/B, DiD, or geo-lift evaluation."
+  sends:
+    label: "Messages / Emails Sent"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["sends", "emails_sent", "messages_sent", "sms_sent", "texts_sent", "push_sent", "sent_count"]
+    description: "Total outbound owned-channel messages sent (email, SMS, push)."
+  deliveries:
+    label: "Messages Delivered"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["deliveries", "delivered", "emails_delivered", "sms_delivered", "messages_delivered"]
+    description: "Owned-channel messages successfully delivered."
+  opens:
+    label: "Opens / Unique Opens"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["opens", "unique_opens", "email_opens", "total_opens", "open_count"]
+    description: "Owned-channel email or message opens."
+  bounces:
+    label: "Bounces"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["bounces", "hard_bounces", "soft_bounces", "bounce_count", "undelivered"]
+    description: "Bounced or undelivered messages."
+  unsubscribes:
+    label: "Unsubscribes / Opt-Outs"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["unsubscribes", "unsubs", "opt_outs", "stop_replies", "unsubscribe_count"]
+    description: "Recipients unsubscribing or opting out of owned channels."
+  sms_replies:
+    label: "SMS / Text Replies"
+    field_type: "metric"
+    unit: "count"
+    aggregation: "sum"
+    synonyms: ["sms_replies", "text_replies", "replies", "inbound_replies"]
+    description: "Inbound conversational replies to SMS/text campaigns."

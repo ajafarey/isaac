@@ -251,3 +251,87 @@ metrics:
     aggregation_rule: "recalculate_ratio"
     description: "Net revenue after marketing spend divided by revenue (or COGS-adjusted when COGS is present)."
     components: ["revenue", "spend"]
+
+  delivery_rate:
+    name: "Delivery Rate"
+    formula: "SUM(deliveries) / SUM(sends)"
+    numerator: "deliveries"
+    denominator: "sends"
+    multiplier: 1.0
+    required_fields: ["deliveries", "sends"]
+    unit: "%"
+    format: "percent"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Owned-channel messages successfully delivered divided by total sends."
+    components: ["deliveries", "sends"]
+
+  open_rate:
+    name: "Open Rate"
+    formula: "SUM(opens) / SUM(deliveries)"
+    numerator: "opens"
+    denominator: "deliveries"
+    multiplier: 1.0
+    required_fields: ["opens", "deliveries"]
+    unit: "%"
+    format: "percent"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Email or push opens divided by delivered messages."
+    components: ["opens", "deliveries"]
+
+  ctor:
+    name: "Click-to-Open Rate (CTOR)"
+    formula: "SUM(clicks) / SUM(opens)"
+    numerator: "clicks"
+    denominator: "opens"
+    multiplier: 1.0
+    required_fields: ["clicks", "opens"]
+    unit: "%"
+    format: "percent"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Clicks divided by opens measuring owned-channel creative engagement."
+    components: ["clicks", "opens"]
+
+  unsubscribe_rate:
+    name: "Unsubscribe / Opt-Out Rate"
+    formula: "SUM(unsubscribes) / SUM(deliveries)"
+    numerator: "unsubscribes"
+    denominator: "deliveries"
+    multiplier: 1.0
+    required_fields: ["unsubscribes", "deliveries"]
+    unit: "%"
+    format: "percent"
+    higher_is_better: false
+    aggregation_rule: "recalculate_ratio"
+    description: "Share of delivered owned-channel messages resulting in an opt-out."
+    components: ["unsubscribes", "deliveries"]
+
+  bounce_rate:
+    name: "Bounce Rate"
+    formula: "SUM(bounces) / SUM(sends)"
+    numerator: "bounces"
+    denominator: "sends"
+    multiplier: 1.0
+    required_fields: ["bounces", "sends"]
+    unit: "%"
+    format: "percent"
+    higher_is_better: false
+    aggregation_rule: "recalculate_ratio"
+    description: "Share of outbound messages that bounced."
+    components: ["bounces", "sends"]
+
+  revenue_per_send:
+    name: "Revenue per Send"
+    formula: "SUM(revenue) / SUM(sends)"
+    numerator: "revenue"
+    denominator: "sends"
+    multiplier: 1.0
+    required_fields: ["revenue", "sends"]
+    unit: "USD"
+    format: "currency"
+    higher_is_better: true
+    aggregation_rule: "recalculate_ratio"
+    description: "Attributed owned-channel revenue per outbound email or SMS message."
+    components: ["revenue", "sends"]

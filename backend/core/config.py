@@ -33,9 +33,11 @@ class IsaacSettings(BaseSettings):
     anthropic_api_key: str | None = os.getenv("ANTHROPIC_API_KEY")
     ollama_base_url: str = "http://127.0.0.1:11434"
 
-    # Security / Governance
-    auth_mode: str = "local"  # local | token
-    auth_token: str | None = None
+    # Security / Governance & Storage
+    auth_mode: str = "local"  # local | password
+    access_password: str | None = os.getenv("ISAAC_ACCESS_PASSWORD")
+    session_secret: str = os.getenv("ISAAC_SESSION_SECRET") or "isaac-local-session-secret-change-in-prod"
+    storage_mode: str = os.getenv("ISAAC_STORAGE_MODE") or "local"  # local (SQLite WAL) | gcs_mount (SQLite DELETE)
     allow_raw_rows_to_llm: bool = False
     max_upload_mb: int = 250
     default_seed: int = 42

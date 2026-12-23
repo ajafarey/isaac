@@ -34,6 +34,14 @@ async function downloadBlob(path: string, filename: string, init?: RequestInit):
 }
 
 export const api = {
+  authStatus: () => request<{ required: boolean; authenticated: boolean }>("/api/v1/auth/status"),
+  authLogin: (password: string) =>
+    request<{ authenticated: boolean; required: boolean; token?: string }>("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    }),
+  authLogout: () => request<any>("/api/v1/auth/logout", { method: "POST" }),
   health: () => request<any>("/api/v1/health"),
   registries: () => request<any>("/api/v1/registries"),
 

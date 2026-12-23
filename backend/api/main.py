@@ -1,11 +1,13 @@
 """Isaac FastAPI Backend — versioned /api/v1 endpoints + static React workspace server."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -55,6 +57,68 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _expected_session_token() -> str:
+    pwd = (settings.access_password or "").strip()
+    return hmac.new(settings.session_secret.encode("utf-8"), pwd.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _is_request_authenticated(request: Request) -> bool:
+    if not (settings.access_password and settings.access_password.strip()):
+        return True
+    expected = _expected_session_token()
+    cookie_tok = request.cookies.get("isaac_session", "")
+    header_tok = request.headers.get("X-Isaac-Token", "")
+    return hmac.compare_digest(cookie_tok, expected) or hmac.compare_digest(header_tok, expected)
+
+
+@app.middleware("http")
+async def access_gate_middleware(request: Request, call_next):
+    path = request.url.path
+    if (
+        settings.access_password
+        and settings.access_password.strip()
+        and path.startswith("/api/v1/")
+        and path not in ("/api/v1/health", "/api/v1/auth/status", "/api/v1/auth/login", "/api/v1/auth/logout")
+    ):
+        if not _is_request_authenticated(request):
+            return JSONResponse(status_code=401, content={"detail": "Authentication required."})
+    return await call_next(request)
+
+
+class LoginReq(BaseModel):
+    password: str
+
+
+@app.get("/api/v1/auth/status")
+def auth_status(request: Request) -> dict[str, Any]:
+    required = bool(settings.access_password and settings.access_password.strip())
+    return {"required": required, "authenticated": _is_request_authenticated(request)}
+
+
+@app.post("/api/v1/auth/login")
+def auth_login(req: LoginReq, response: Response) -> dict[str, Any]:
+    pwd = (settings.access_password or "").strip()
+    if not pwd:
+        return {"authenticated": True, "required": False}
+    if not hmac.compare_digest(req.password.strip(), pwd):
+        raise HTTPException(status_code=401, detail="Invalid passcode.")
+    token = _expected_session_token()
+    response.set_cookie(
+        key="isaac_session",
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 7,
+    )
+    return {"authenticated": True, "required": True, "token": token}
+
+
+@app.post("/api/v1/auth/logout")
+def auth_logout(response: Response) -> dict[str, Any]:
+    response.delete_cookie("isaac_session")
+    return {"authenticated": False}
 
 
 # --- Request payloads ---

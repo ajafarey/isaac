@@ -33,6 +33,27 @@ def test_ratio_kpi_recalculation_never_averages_rows():
     assert abs(safe_eval_kpi_formula("(SUM(revenue) - SUM(spend)) / SUM(spend)", {"revenue": 21000.0, "spend": 10100.0}) - (10900.0 / 10100.0)) < 1e-5
 
 
+def test_owned_channel_email_sms_kpis():
+    """Verify Owned Channels (Email & SMS/Text) KPIs recalculate accurately from totals."""
+    df = pd.DataFrame({
+        "sends": [100000, 50000],
+        "deliveries": [98000, 49000],
+        "opens": [24500, 14700],
+        "clicks": [2450, 2205],
+        "unsubscribes": [196, 147],
+        "bounces": [2000, 1000],
+        "revenue": [30000.0, 15000.0],
+    })
+    mappings = {c: c for c in df.columns}
+    kpis = {k.metric_id: k.value for k in compute_kpi_suite(df, mappings)}
+    assert abs(kpis["delivery_rate"] - (147000.0 / 150000.0)) < 1e-6
+    assert abs(kpis["open_rate"] - (39200.0 / 147000.0)) < 1e-6
+    assert abs(kpis["ctor"] - (4655.0 / 39200.0)) < 1e-6
+    assert abs(kpis["unsubscribe_rate"] - (343.0 / 147000.0)) < 1e-6
+    assert abs(kpis["bounce_rate"] - (3000.0 / 150000.0)) < 1e-6
+    assert abs(kpis["revenue_per_send"] - (45000.0 / 150000.0)) < 1e-6
+
+
 def test_scale_benchmark_150k_rows_profiling():
     """Benchmark profiling performance on 150,000 rows (3x the 50,000-row V1 floor)."""
     rng = np.random.default_rng(7)
