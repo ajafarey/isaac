@@ -64,7 +64,7 @@ export const api = {
       method: "POST",
     }),
 
-  // Datasets, Profiling, Mappings & Joins
+  // Datasets, Profiling, Mappings, Transforms & Joins
   listDatasets: (projectId?: string) =>
     request<any[]>(`/api/v1/datasets${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   getDataset: (datasetId: string) => request<any>(`/api/v1/datasets/${datasetId}`),
@@ -92,6 +92,20 @@ export const api = {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mappings, save_as_org_default: saveAsDefault }),
+    }),
+  getTransformHistory: (datasetId: string) =>
+    request<any>(`/api/v1/datasets/${datasetId}/transforms`),
+  applyTransform: (datasetId: string, operation: string, params: Record<string, any> = {}) =>
+    request<any>(`/api/v1/datasets/${datasetId}/transforms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operation, params }),
+    }),
+  revertTransform: (datasetId: string, toStepIndex?: number | null) =>
+    request<any>(`/api/v1/datasets/${datasetId}/transforms/revert`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ to_step_index: toStepIndex ?? null }),
     }),
   joinDatasets: (body: any) =>
     request<any>("/api/v1/datasets/join", {
@@ -128,7 +142,7 @@ export const api = {
   saveAnalysis: (analysisId: string) =>
     request<any>(`/api/v1/analyses/${analysisId}/save`, { method: "POST" }),
 
-  // Ask Isaac
+  // Ask Isaac & Conversational Memory
   askIsaac: (projectId: string, datasetId: string, question: string, conversationId?: string | null) =>
     request<any>("/api/v1/ask", {
       method: "POST",
@@ -144,6 +158,16 @@ export const api = {
     request<any[]>(`/api/v1/conversations?project_id=${encodeURIComponent(projectId)}`),
   getConversationMessages: (conversationId: string) =>
     request<any[]>(`/api/v1/conversations/${conversationId}/messages`),
+  getConversationContext: (conversationId: string) =>
+    request<any>(`/api/v1/conversations/${conversationId}/context`),
+  updateConversationContext: (conversationId: string, updates: Record<string, any>) =>
+    request<any>(`/api/v1/conversations/${conversationId}/context`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ updates }),
+    }),
+  resetConversationContext: (conversationId: string) =>
+    request<any>(`/api/v1/conversations/${conversationId}/context`, { method: "DELETE" }),
 
   // Scenario Lab
   getScenarioTemplate: (body: { dataset_id?: string | null; analysis_id?: string | null }) =>
@@ -167,7 +191,7 @@ export const api = {
   listScenarios: (projectId: string) =>
     request<any[]>(`/api/v1/scenarios?project_id=${encodeURIComponent(projectId)}`),
 
-  // Blueprints
+  // Blueprints (multi-step, edit, remap, runs & comparison)
   listBlueprints: (projectId?: string) =>
     request<any[]>(`/api/v1/blueprints${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   saveAsBlueprint: (body: { analysis_id: string; name: string; description?: string; parameter_overrides?: any }) =>
@@ -176,12 +200,28 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-  runBlueprint: (blueprintId: string, datasetId: string, paramOverrides: any = {}) =>
+  saveConversationAsBlueprint: (body: { conversation_id: string; name: string; description?: string }) =>
+    request<any>("/api/v1/blueprints/from-conversation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  updateBlueprint: (blueprintId: string, body: any) =>
+    request<any>(`/api/v1/blueprints/${blueprintId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  runBlueprint: (blueprintId: string, datasetId: string, paramOverrides: any = {}, fieldRemapping: Record<string, string> = {}) =>
     request<any>(`/api/v1/blueprints/${blueprintId}/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dataset_id: datasetId, param_overrides: paramOverrides }),
+      body: JSON.stringify({ dataset_id: datasetId, param_overrides: paramOverrides, field_remapping: fieldRemapping }),
     }),
+  listBlueprintRuns: (blueprintId: string) =>
+    request<any[]>(`/api/v1/blueprints/${blueprintId}/runs`),
+  compareBlueprintRuns: (blueprintId: string, runA: string, runB: string) =>
+    request<any>(`/api/v1/blueprints/${blueprintId}/compare?run_a=${encodeURIComponent(runA)}&run_b=${encodeURIComponent(runB)}`),
 
   // Reports & Exports
   exportExcel: (body: any) =>

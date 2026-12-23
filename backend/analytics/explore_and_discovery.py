@@ -183,7 +183,7 @@ def run_auto_explore(dataset_id: str) -> dict[str, Any]:
     available_ids = {m["method_id"] for m in eligibility["available"]}
     if "kpi_driver_decomposition" in available_ids:
         suggested_questions.append({
-            "question": "Why did ROAS change in the lowest-performing month?",
+            "question": "Why did ROAS change in the most recent period?",
             "method_id": "kpi_driver_decomposition",
             "category": "Diagnostic",
         })
@@ -349,7 +349,7 @@ def run_discovery_engine(
                     {"period": worst_row["_ym"], "observed_kpi": round(float(worst_row["_kpi"]), 4), "average_kpi": round(mean_k, 4), "pct_vs_avg": round(pct_below, 2)},
                     chart=make_line_chart("disc_perf_det", f"Monthly {kpi_label} Trajectory", m_df["_ym"].tolist(), [{"name": kpi_label, "data": [clean_num(v) for v in m_df["_kpi"].tolist()]}]),
                     method_id="kpi_driver_decomposition",
-                    params={"target_kpi": "roas" if kpi_label == "ROAS" else "revenue", "comparison_period": worst_row["_ym"]},
+                    params={"target_kpi": "roas" if kpi_label == "ROAS" else "revenue", "comparison_period": worst_row["_ym"], "allow_worst_selection": True},
                     follow_up=f"Why did {kpi_label} decline in {worst_row['_ym']}?",
                 )
 

@@ -196,7 +196,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
             <h3 className="text-sm font-semibold text-[#0F2942]">LLM Provider Configuration (Metadata-Only Privacy)</h3>
           </div>
           <p className="text-[11px] text-slate-500">
-            Default: Gemini. Switch providers anytime. Raw dataset rows and PII are never transmitted to external language models.
+            Default: Gemini. Switch providers anytime. API keys are managed exclusively via backend environment variables / Secret Manager (never stored in browser or SQLite), and every outbound payload passes through PII & raw-row redaction.
           </p>
           <div className="grid grid-cols-2 gap-2.5">
             <div>
@@ -214,17 +214,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
               <input value={llm.model || ""} onChange={(e) => setLlm({ ...llm, model: e.target.value })} className="w-full px-2 py-1.5 border border-slate-300 rounded" />
             </div>
           </div>
-          <div>
-            <label className="block text-[11px] text-slate-600 mb-1">
-              API Key ({llm.has_api_key ? "Key configured — leave blank to keep existing" : "Optional — deterministic engine runs without a key"})
-            </label>
-            <input
-              type="password"
-              value={llm.api_key || ""}
-              onChange={(e) => setLlm({ ...llm, api_key: e.target.value })}
-              placeholder="Enter provider API key..."
-              className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
-            />
+          <div className="p-2.5 rounded border border-slate-200 bg-slate-50 text-[11px] text-slate-700">
+            <div className="font-semibold text-[#0F2942]">Backend Credential Status</div>
+            <div className="mt-0.5">
+              {llm.has_api_key
+                ? `Active (${llm.credential_source || "backend_env"}) — Gemini/LLM-assisted reasoning enabled.`
+                : "Not configured in backend environment (set GEMINI_API_KEY in Cloud Run Variables/Secret Manager or local .env). Running in transparent Deterministic Fallback mode."}
+            </div>
           </div>
           <button
             type="button"

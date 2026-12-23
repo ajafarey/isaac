@@ -1,4 +1,4 @@
-"""Time-series analytics module (P1): seasonal decomposition, trend variance share, and ETS/ARIMA forecasting."""
+"""Time-series analytics module (P1): seasonal decomposition, trend variance share, and ETS/ARIMA forecasting with baseline benchmarking."""
 from __future__ import annotations
 
 import math
@@ -11,7 +11,13 @@ from statsmodels.tsa.holtwinters import ExponentialSmoothing
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 
-from backend.analytics.common import clean_num, compute_provenance_hash, make_line_chart, persist_analysis_result
+from backend.analytics.common import (
+    clean_num,
+    compute_provenance_hash,
+    load_filtered_dataset,
+    make_line_chart,
+    persist_analysis_result,
+)
 from backend.core.models import (
     AnalysisResult,
     EvidentiaryClass,
@@ -21,10 +27,8 @@ from backend.core.models import (
     TableData,
     VerifiedMetric,
 )
-from backend.ingestion.service import get_dataset_detail, get_dataset_mappings_dict
 from backend.semantic.metrics_engine import resolve_concept_columns
 from backend.storage.database import db
-from backend.storage.parquet_store import parquet_store
 
 
 def _prepare_regular_series(df: pd.DataFrame, date_col: str, target_col: str, freq_hint: str | None) -> tuple[pd.DataFrame, int, str]:
@@ -49,9 +53,7 @@ def _prepare_regular_series(df: pd.DataFrame, date_col: str, target_col: str, fr
 
 def run_seasonal_decomposition(dataset_id: str, params: dict[str, Any] | None = None) -> AnalysisResult:
     params = params or {}
-    ds = get_dataset_detail(dataset_id)
-    df = parquet_store.read_dataframe(ds["parquet_path"])
-    mappings = get_dataset_mappings_dict(dataset_id)
+    ds, df, mappings, filter_meta = load_filtered_dataset(dataset_id, params)
     profile = ds["profile"]
     concept_map = resolve_concept_columns(df, mappings)
 
@@ -59,6 +61,8 @@ def run_seasonal_decomposition(dataset_id: str, params: dict[str, Any] | None = 
     target = params.get("target_column") or concept_map.get("revenue") or profile["numeric_columns"][-1]
     freq_hint = profile.get("time_profile", {}).get("inferred_frequency")
     agg, default_period, grain_label = _prepare_regular_series(df, date_col, target, freq_hint)
+    if len(agg) < 6:
+        raise ValueError("Need at least 6 time periods for seasonal decomposition.")
     period = int(params.get("period") or default_period)
     period = max(2, min(period, len(agg) // 2))
     model_type = params.get("model", "additive")
@@ -109,6 +113,11 @@ def run_seasonal_decomposition(dataset_id: str, params: dict[str, Any] | None = 
         business_implications=["Isolates calendar seasonality so media investment decisions are not misled by predictable seasonal peaks."],
         recommended_actions=[{"action": "Generate a seasonal-adjusted forecast with prediction intervals.", "priority": "High"}],
         follow_up_questions=[f"Forecast {target} for the next 12 periods", "Detect anomalies in the residual component"],
+        applied_context={
+            **filter_meta,
+            "selected_metrics": [target],
+            "interpreted_question": params.get("question", f"How much variation in {target} is explained by seasonality?"),
+        },
         methodology=MethodologyLayer(
             method_id="seasonal_decomposition",
             method_name="Time-Series Seasonality & Trend Decomposition",
@@ -121,7 +130,7 @@ def run_seasonal_decomposition(dataset_id: str, params: dict[str, Any] | None = 
             parameters={"target_column": target, "period": period, "model": model_type},
             limitations=["Classical decomposition assumes a relatively stable seasonal pattern over the observed horizon."],
             code_reference="backend/analytics/timeseries.py::run_seasonal_decomposition",
-            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "seasonal_decomposition", "target": target, "period": period}),
+            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "seasonal_decomposition", "target": target, "period": period, "filters": filter_meta["filters_applied"]}),
         ),
     )
     return persist_analysis_result(res)
@@ -129,9 +138,7 @@ def run_seasonal_decomposition(dataset_id: str, params: dict[str, Any] | None = 
 
 def run_time_series_forecast(dataset_id: str, params: dict[str, Any] | None = None) -> AnalysisResult:
     params = params or {}
-    ds = get_dataset_detail(dataset_id)
-    df = parquet_store.read_dataframe(ds["parquet_path"])
-    mappings = get_dataset_mappings_dict(dataset_id)
+    ds, df, mappings, filter_meta = load_filtered_dataset(dataset_id, params)
     profile = ds["profile"]
     concept_map = resolve_concept_columns(df, mappings)
 
@@ -148,15 +155,41 @@ def run_time_series_forecast(dataset_id: str, params: dict[str, Any] | None = No
     y_tr, y_va = y[:-val_len], y[-val_len:]
 
     leaderboard: list[dict[str, Any]] = []
-    # Model 1: Seasonal Naive
-    naive_pred = np.array([y_tr[-(period - (i % period))] if len(y_tr) >= period else y_tr[-1] for i in range(val_len)])
+
+    # Baseline 1: Last-Value Naive Baseline
+    last_val_pred = np.full(val_len, y_tr[-1], dtype=float)
+    last_val_rmse = float(math.sqrt(mean_squared_error(y_va, last_val_pred)))
     leaderboard.append({
-        "model": "Seasonal Naive Baseline",
-        "holdout_mape_pct": round(float(mean_absolute_percentage_error(np.maximum(y_va, 1e-6), naive_pred) * 100.0), 2),
-        "holdout_rmse": round(float(math.sqrt(mean_squared_error(y_va, naive_pred))), 2),
+        "model": "Naive Last-Value Baseline",
+        "is_baseline": True,
+        "holdout_mape_pct": round(float(mean_absolute_percentage_error(np.maximum(np.abs(y_va), 1e-6), last_val_pred) * 100.0), 2),
+        "holdout_rmse": round(last_val_rmse, 2),
     })
 
-    # Model 2: Holt-Winters Exponential Smoothing
+    # Baseline 2: Seasonal Naive Baseline
+    naive_pred = np.array([y_tr[-(period - (i % period))] if len(y_tr) >= period else y_tr[-1] for i in range(val_len)])
+    snaive_rmse = float(math.sqrt(mean_squared_error(y_va, naive_pred)))
+    leaderboard.append({
+        "model": "Seasonal Naive Baseline",
+        "is_baseline": True,
+        "holdout_mape_pct": round(float(mean_absolute_percentage_error(np.maximum(np.abs(y_va), 1e-6), naive_pred) * 100.0), 2),
+        "holdout_rmse": round(snaive_rmse, 2),
+    })
+
+    # Baseline 3: Linear Drift Baseline
+    drift_slope = float((y_tr[-1] - y_tr[0]) / max(len(y_tr) - 1, 1))
+    drift_pred = np.array([y_tr[-1] + drift_slope * (i + 1) for i in range(val_len)])
+    drift_rmse = float(math.sqrt(mean_squared_error(y_va, drift_pred)))
+    leaderboard.append({
+        "model": "Linear Drift Baseline",
+        "is_baseline": True,
+        "holdout_mape_pct": round(float(mean_absolute_percentage_error(np.maximum(np.abs(y_va), 1e-6), drift_pred) * 100.0), 2),
+        "holdout_rmse": round(drift_rmse, 2),
+    })
+
+    best_baseline_rmse = min(last_val_rmse, snaive_rmse, drift_rmse)
+
+    # Candidate 1: Holt-Winters Exponential Smoothing
     hw_ok = False
     try:
         use_seasonal = "add" if len(y_tr) >= 2 * period else None
@@ -164,21 +197,23 @@ def run_time_series_forecast(dataset_id: str, params: dict[str, Any] | None = No
         hw_p = hw_val.forecast(val_len)
         leaderboard.append({
             "model": "Holt-Winters ETS",
-            "holdout_mape_pct": round(float(mean_absolute_percentage_error(np.maximum(y_va, 1e-6), hw_p) * 100.0), 2),
+            "is_baseline": False,
+            "holdout_mape_pct": round(float(mean_absolute_percentage_error(np.maximum(np.abs(y_va), 1e-6), hw_p) * 100.0), 2),
             "holdout_rmse": round(float(math.sqrt(mean_squared_error(y_va, hw_p))), 2),
         })
         hw_ok = True
     except Exception:
         pass
 
-    # Model 3: ARIMA / SARIMAX(1,1,1)
+    # Candidate 2: ARIMA(1,1,1)
     arima_ok = False
     try:
         sar = SARIMAX(y_tr, order=(1, 1, 1), enforce_stationarity=False, enforce_invertibility=False).fit(disp=False)
         ar_p = sar.forecast(steps=val_len)
         leaderboard.append({
             "model": "ARIMA(1,1,1)",
-            "holdout_mape_pct": round(float(mean_absolute_percentage_error(np.maximum(y_va, 1e-6), ar_p) * 100.0), 2),
+            "is_baseline": False,
+            "holdout_mape_pct": round(float(mean_absolute_percentage_error(np.maximum(np.abs(y_va), 1e-6), ar_p) * 100.0), 2),
             "holdout_rmse": round(float(math.sqrt(mean_squared_error(y_va, ar_p))), 2),
         })
         arima_ok = True
@@ -187,6 +222,9 @@ def run_time_series_forecast(dataset_id: str, params: dict[str, Any] | None = No
 
     leaderboard.sort(key=lambda r: r["holdout_rmse"])
     winner = leaderboard[0]["model"]
+    winner_rmse = float(leaderboard[0]["holdout_rmse"])
+    beats_baseline = (not leaderboard[0]["is_baseline"]) and (winner_rmse < best_baseline_rmse)
+    rmse_vs_baseline_pct = round((best_baseline_rmse - winner_rmse) / max(best_baseline_rmse, 1e-9) * 100.0, 2)
 
     # Refit winning model on full series and generate horizon forecast + 90% interval
     step_days = int(agg["date"].diff().dropna().dt.days.median()) if len(agg) > 1 else 7
@@ -202,6 +240,13 @@ def run_time_series_forecast(dataset_id: str, params: dict[str, Any] | None = No
         full_m = SARIMAX(y, order=(1, 1, 1), enforce_stationarity=False, enforce_invertibility=False).fit(disp=False)
         fc_mean = full_m.forecast(steps=horizon)
         resid_std = float(np.std(full_m.resid)) or float(np.std(y)) * 0.1
+    elif winner == "Linear Drift Baseline":
+        full_slope = float((y[-1] - y[0]) / max(len(y) - 1, 1))
+        fc_mean = np.array([y[-1] + full_slope * (i + 1) for i in range(horizon)])
+        resid_std = float(np.std(y_va - drift_pred)) or float(np.std(y)) * 0.1
+    elif winner == "Naive Last-Value Baseline":
+        fc_mean = np.full(horizon, y[-1], dtype=float)
+        resid_std = float(np.std(y_va - last_val_pred)) or float(np.std(y)) * 0.1
     else:
         fc_mean = np.array([y[-(period - (i % period))] if len(y) >= period else y[-1] for i in range(horizon)])
         resid_std = float(np.std(y_va - naive_pred)) or float(np.std(y)) * 0.1
@@ -224,7 +269,7 @@ def run_time_series_forecast(dataset_id: str, params: dict[str, Any] | None = No
             {"name": "90% Upper Bound", "data": [None] * len(hist_labels) + [clean_num(v) for v in fc_upper], "color": "#94A3B8", "lineStyle": {"width": 1.2, "type": "dashed"}},
             {"name": "90% Lower Bound", "data": [None] * len(hist_labels) + [clean_num(v) for v in fc_lower], "color": "#94A3B8", "lineStyle": {"width": 1.2, "type": "dashed"}},
         ],
-        subtitle=f"Chronological holdout MAPE = {leaderboard[0]['holdout_mape_pct']:.2f}% | RMSE = {leaderboard[0]['holdout_rmse']:,.2f}",
+        subtitle=f"Holdout MAPE = {leaderboard[0]['holdout_mape_pct']:.2f}% | RMSE = {winner_rmse:,.2f} vs Best Baseline RMSE = {best_baseline_rmse:,.2f}",
     )
 
     fc_rows = [
@@ -235,8 +280,16 @@ def run_time_series_forecast(dataset_id: str, params: dict[str, Any] | None = No
     hm = [
         VerifiedMetric(metric_id="winning_forecaster", label="Selected Forecaster", value=winner, formatted=winner, classification=EvidentiaryClass.PREDICTED),
         VerifiedMetric(metric_id="holdout_mape", label="Holdout MAPE", value=leaderboard[0]["holdout_mape_pct"], formatted=f"{leaderboard[0]['holdout_mape_pct']:.2f}%", classification=EvidentiaryClass.OBSERVED),
+        VerifiedMetric(metric_id="baseline_rmse", label="Best Baseline RMSE", value=round(best_baseline_rmse, 2), formatted=f"{best_baseline_rmse:,.2f}", classification=EvidentiaryClass.OBSERVED),
+        VerifiedMetric(metric_id="rmse_improvement_vs_baseline", label="RMSE Gain vs Baseline", value=rmse_vs_baseline_pct, formatted=f"{rmse_vs_baseline_pct:+.1f}%", classification=EvidentiaryClass.OBSERVED),
         VerifiedMetric(metric_id="total_forecast", label=f"Total {horizon}-Period Forecast", value=round(total_fc, 2), formatted=f"{total_fc:,.0f}", classification=EvidentiaryClass.PREDICTED),
     ]
+
+    warnings: list[str] = []
+    if not beats_baseline:
+        warnings.append(
+            f"Statistical models did not outperform the best simple baseline ({winner}, RMSE={best_baseline_rmse:,.2f}) on the chronological holdout; using the baseline forecaster."
+        )
 
     res = AnalysisResult(
         analysis_id=db.new_id("anl"),
@@ -246,20 +299,32 @@ def run_time_series_forecast(dataset_id: str, params: dict[str, Any] | None = No
         question=params.get("question", f"Forecast {target} for the next {horizon} periods"),
         category=QuestionCategory.PREDICTIVE,
         classification=EvidentiaryClass.PREDICTED,
-        executive_summary=f"Benchmarked {len(leaderboard)} time-series models on a chronological {val_len}-period holdout. {winner} achieved the lowest error (MAPE={leaderboard[0]['holdout_mape_pct']:.2f}%, RMSE={leaderboard[0]['holdout_rmse']:,.2f}), projecting {total_fc:,.0f} cumulative {target} over the next {horizon} {grain_label} periods.",
+        executive_summary=(
+            f"Benchmarked {len(leaderboard)} time-series models (including Naive, Seasonal Naive, and Linear Drift baselines) on a chronological {val_len}-period holdout. "
+            f"{winner} achieved the lowest holdout error (MAPE={leaderboard[0]['holdout_mape_pct']:.2f}%, RMSE={winner_rmse:,.2f} vs best baseline RMSE={best_baseline_rmse:,.2f}), "
+            f"projecting {total_fc:,.0f} cumulative {target} over the next {horizon} {grain_label} periods."
+        ),
         headline_metrics=hm,
         charts=[chart],
         tables=[
             TableData(table_id="fc_table", title="Forecast Schedule (with 90% Prediction Intervals)", columns=["period", "forecast", "lower_90", "upper_90"], rows=fc_rows, total_rows=len(fc_rows)),
-            TableData(table_id="fc_leaderboard", title="Chronological Holdout Model Comparison", columns=list(leaderboard[0].keys()), rows=leaderboard, total_rows=len(leaderboard)),
+            TableData(table_id="fc_leaderboard", title="Chronological Holdout Model & Baseline Comparison", columns=list(leaderboard[0].keys()), rows=leaderboard, total_rows=len(leaderboard)),
         ],
         evidence_facts={m.metric_id: m for m in hm},
-        business_implications=["Provides a statistically calibrated baseline projection for budget pacing and revenue planning."],
+        warnings=warnings,
+        business_implications=["Provides a baseline-benchmarked projection for budget pacing and revenue planning."],
         recommended_actions=[{"action": "Compare forecast baseline against revenue targets in Scenario Lab to size incremental media need.", "priority": "High"}],
         follow_up_questions=["How much additional spend is needed to grow revenue by 10% above forecast?", "Run seasonal decomposition"],
+        applied_context={
+            **filter_meta,
+            "selected_metrics": [target],
+            "horizon": horizon,
+            "beats_baseline": beats_baseline,
+            "interpreted_question": params.get("question", f"Forecast {target} for the next {horizon} periods"),
+        },
         methodology=MethodologyLayer(
             method_id="time_series_forecast",
-            method_name="Time-Series Forecasting (ETS / Holt-Winters / ARIMA)",
+            method_name="Time-Series Forecasting (ETS / Holt-Winters / ARIMA vs Baselines)",
             category="Predictive",
             library="statsmodels + scipy",
             function_ref="backend.analytics.timeseries.run_time_series_forecast",
@@ -267,10 +332,13 @@ def run_time_series_forecast(dataset_id: str, params: dict[str, Any] | None = No
             dataset_name=ds["name"],
             row_count_used=len(agg),
             parameters={"target_column": target, "horizon": horizon, "period": period},
-            quality_checks=[QualityCheck(check_id="chrono_holdout", label="Chronological Holdout Split", passed=True, message=f"Evaluated strictly on final {val_len} periods without future leakage.")],
-            limitations=["Univariate time-series forecasts assume historical trend/seasonality continues without unprecedented shocks."],
+            quality_checks=[
+                QualityCheck(check_id="chrono_holdout", label="Chronological Holdout Split", passed=True, message=f"Evaluated strictly on final {val_len} periods without future leakage."),
+                QualityCheck(check_id="baseline_benchmark", label="Baseline Benchmark Comparison", passed=beats_baseline, severity="info" if beats_baseline else "warning", observed=winner_rmse, threshold=f"< {best_baseline_rmse:,.2f}", message=f"Winning model RMSE {winner_rmse:,.2f} vs best baseline RMSE {best_baseline_rmse:,.2f}."),
+            ],
+            limitations=["Univariate time-series forecasts extrapolate historical trend/seasonality and do not reflect exogenous marketing shocks."],
             code_reference="backend/analytics/timeseries.py::run_time_series_forecast",
-            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "time_series_forecast", "target": target, "horizon": horizon}),
+            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "time_series_forecast", "target": target, "horizon": horizon, "filters": filter_meta["filters_applied"]}),
         ),
     )
     return persist_analysis_result(res)

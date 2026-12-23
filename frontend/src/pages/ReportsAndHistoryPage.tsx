@@ -22,10 +22,23 @@ export const ReportsAndHistoryPage: React.FC<ReportsAndHistoryPageProps> = ({
 }) => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [audience, setAudience] = useState<"Executive" | "Practitioner" | "Technical">("Executive");
-  const [reportTitle, setReportTitle] = useState("Isaac Analytical Brief");
-  const [brandName, setBrandName] = useState("Isaac Analytics");
+  const [reportTitle, setReportTitle] = useState("Isaac — Always On Analytics Brief");
+  const [brandName, setBrandName] = useState("Isaac — Always On Analytics");
+  const [primaryHex, setPrimaryHex] = useState("#0F2942");
+  const [includeAppendix, setIncludeAppendix] = useState(true);
   const [commentary, setCommentary] = useState("");
   const [activeDetail, setActiveDetail] = useState<any>(null);
+
+  const moveSelected = (id: string, dir: -1 | 1) => {
+    setSelectedIds((prev) => {
+      const idx = prev.indexOf(id);
+      if (idx < 0 || idx + dir < 0 || idx + dir >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(idx + dir, 0, item);
+      return copy;
+    });
+  };
 
   useEffect(() => {
     if (initialAnalysisId) {
@@ -79,19 +92,66 @@ export const ReportsAndHistoryPage: React.FC<ReportsAndHistoryPageProps> = ({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <label className="inline-flex items-center gap-1.5 text-slate-700">
+              <span>Brand Primary:</span>
+              <input type="color" value={primaryHex} onChange={(e) => setPrimaryHex(e.target.value)} className="w-6 h-6 border border-slate-300 rounded" />
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-slate-700">
+              <input type="checkbox" checked={includeAppendix} onChange={(e) => setIncludeAppendix(e.target.checked)} />
+              Include Methodology & Assumptions Appendix
+            </label>
+          </div>
+
+          {selectedIds.length > 1 && (
+            <div className="bg-slate-50 border border-slate-200 rounded p-2 space-y-1">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Report Section Order</div>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedIds.map((sid, idx) => {
+                  const found = effectiveList.find((x) => x.id === sid);
+                  return (
+                    <span key={sid} className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-300 rounded text-[11px]">
+                      <strong>{idx + 1}.</strong> {(found?.title || sid).slice(0, 26)}
+                      <button type="button" onClick={() => moveSelected(sid, -1)} className="text-blue-700 px-0.5">↑</button>
+                      <button type="button" onClick={() => moveSelected(sid, 1)} className="text-blue-700 px-0.5">↓</button>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
               disabled={selectedIds.length === 0}
-              onClick={() => api.exportPptx({ analysis_ids: selectedIds, title: reportTitle, audience, commentary, brand_name: brandName })}
+              onClick={() =>
+                api.exportPptx({
+                  analysis_ids: selectedIds,
+                  title: reportTitle,
+                  audience,
+                  commentary,
+                  brand_name: brandName,
+                  primary_hex: primaryHex.replace("#", ""),
+                  include_methodology_appendix: includeAppendix,
+                })
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0F2942] text-white font-medium rounded hover:bg-slate-800 disabled:opacity-40"
             >
-              <FileText className="w-3.5 h-3.5" /> Export PowerPoint (.pptx)
+              <FileText className="w-3.5 h-3.5" /> Export PowerPoint with Native Charts (.pptx)
             </button>
             <button
               type="button"
               disabled={selectedIds.length === 0}
-              onClick={() => api.exportExcel({ analysis_ids: selectedIds, title: reportTitle, audience, commentary })}
+              onClick={() =>
+                api.exportExcel({
+                  analysis_ids: selectedIds,
+                  title: reportTitle,
+                  audience,
+                  commentary,
+                  primary_hex: primaryHex.replace("#", ""),
+                })
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-700 text-white font-medium rounded hover:bg-emerald-800 disabled:opacity-40"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" /> Export Excel with Formulas (.xlsx)

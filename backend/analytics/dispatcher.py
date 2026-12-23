@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from backend.analytics import descriptive, diagnostic, marketing_science, predictive, regression, segmentation, timeseries
 from backend.core.models import AgencyLevel, AnalysisResult
+from backend.core.numerical_verifier import verify_narrative_numbers
 from backend.core.permissions import permissions
 from backend.ingestion.service import get_dataset_detail
 from backend.registry_engine import registry
@@ -37,14 +38,28 @@ METHOD_HANDLERS: dict[str, Callable[[str, dict[str, Any] | None], AnalysisResult
     "reach_frequency_analysis": marketing_science.run_reach_frequency,
 }
 
+# Experimental methods require explicit user-specified design inputs (P0 #7) and must not silently substitute unrelated methods
+STRICT_PRECONDITION_METHODS = {
+    "geolift_synthetic_control",
+    "ab_test_evaluation",
+    "did_causal_evaluation",
+}
+
 
 def execute_registered_method(
     dataset_id: str,
     method_id: str,
     params: dict[str, Any] | None = None,
+    project_id: str | None = None,
 ) -> AnalysisResult:
-    """Enforce L0 permission, validate method exists in registry, execute deterministic function, and handle graceful fallbacks."""
+    """Enforce project isolation & L0 permission, execute deterministic function, attach verification & handle safe fallbacks."""
     ds = get_dataset_detail(dataset_id)
+    if project_id and ds["project_id"] != project_id:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Project isolation violation: dataset '{dataset_id}' does not belong to active project '{project_id}'.",
+        )
+
     permissions.check_permission(
         agency_level=AgencyLevel.L0,
         capability=method_id,
@@ -56,16 +71,19 @@ def execute_registered_method(
     if method_id not in METHOD_HANDLERS:
         raise HTTPException(status_code=400, detail=f"Method '{method_id}' is not registered for direct execution.")
 
+    run_params = dict(params or {})
     try:
-        return METHOD_HANDLERS[method_id](dataset_id, params or {})
+        res = METHOD_HANDLERS[method_id](dataset_id, run_params)
     except ValueError as exc:
+        if method_id in STRICT_PRECONDITION_METHODS and not run_params.get("allow_fallback", False):
+            raise HTTPException(status_code=400, detail=str(exc))
         # Attempt graceful alternative method per §13 when preconditions fail
         spec = registry.methodologies.get(method_id, {})
         alternatives = spec.get("alternatives", [])
         for alt in alternatives:
-            if alt in METHOD_HANDLERS:
+            if alt in METHOD_HANDLERS and alt not in STRICT_PRECONDITION_METHODS:
                 try:
-                    fallback_res = METHOD_HANDLERS[alt](dataset_id, params or {})
+                    fallback_res = METHOD_HANDLERS[alt](dataset_id, run_params)
                     fallback_res.status = "partial"
                     fallback_res.warnings.insert(
                         0,
@@ -73,7 +91,21 @@ def execute_registered_method(
                         f"Automatically executed fallback method '{alt}' instead so usable findings remain available.",
                     )
                     fallback_res.degraded_components.append(method_id)
-                    return fallback_res
+                    res = fallback_res
+                    break
                 except Exception:
                     continue
-        raise HTTPException(status_code=400, detail=str(exc))
+        else:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    # Ensure applied_context and numerical verification metadata are present
+    if not res.applied_context:
+        res.applied_context = {
+            "interpreted_question": res.question,
+            "rows_included": res.methodology.row_count_used,
+            "filters_applied": [],
+            "filter_summary": "All dataset rows (unfiltered)",
+        }
+    if not res.numerical_verification:
+        res.numerical_verification = verify_narrative_numbers(res.executive_summary, res)
+    return res

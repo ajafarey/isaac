@@ -1,8 +1,13 @@
-"""Diagnostic analytics module (P0): Flagship §9 Automated KPI Driver Decomposition, correlation/MI/VIF,
-lag cross-correlation, anomaly/structural-break detection, creative fatigue, and geographic opportunity."""
+"""Diagnostic analytics module (P0 #2, #3, #9 Remediated):
+- Centralized filtering applied BEFORE execution on every method
+- Automatic period selection defaults to LATEST COMPLETE comparable period (never worst period unless requested)
+- Honest KPI reconciliation distinguishing 'reconciled', 'partial_residual', and 'unavailable', handling <=0 safely,
+  supporting Owned Channels & Profit/Margin, and preventing double-counting between LMDI & Mix-Shift decompositions."""
 from __future__ import annotations
 
+import calendar
 import math
+import re
 from typing import Any
 
 import numpy as np
@@ -12,9 +17,9 @@ from sklearn.feature_selection import mutual_info_regression
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 
 from backend.analytics.common import (
-    PALETTE,
     clean_num,
     compute_provenance_hash,
+    load_filtered_dataset,
     make_bar_chart,
     make_line_chart,
     make_scatter_chart,
@@ -30,16 +35,13 @@ from backend.core.models import (
     TableData,
     VerifiedMetric,
 )
-from backend.ingestion.service import get_dataset_detail, get_dataset_mappings_dict
-from backend.semantic.metrics_engine import compute_aggregate_totals, compute_kpi_value, format_kpi_value, resolve_concept_columns
+from backend.semantic.metrics_engine import compute_aggregate_totals, compute_kpi_value, resolve_concept_columns
 from backend.storage.database import db
-from backend.storage.parquet_store import parquet_store
 
 
-def _log_mean(a: float, b: float) -> float:
-    """Logarithmic mean L(a, b) = (b - a) / (ln(b) - ln(a)) for exact LMDI multiplicative decomposition."""
+def _log_mean(a: float, b: float) -> float | None:
     if a <= 0 or b <= 0:
-        return 0.0
+        return None
     if abs(a - b) < 1e-12:
         return a
     return (b - a) / (math.log(b) - math.log(a))
@@ -49,23 +51,23 @@ def _lmdi_decompose(
     y0: float,
     y1: float,
     factors: list[tuple[str, float, float, float]],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], str, float | None]:
     """Exact LMDI decomposition for Y = const * prod(f_i ^ exp_i).
-    factors: list of (label, val_base, val_comp, exponent [+1 or -1]).
-    Reconciles sum(contribution) == (y1 - y0) exactly with zero residual!
-    """
-    if y0 <= 0 or y1 <= 0:
-        return []
+    Returns (drivers, status, unexplained_residual). Never claims 0 error when decomposition is unavailable."""
+    if not factors or y0 <= 0 or y1 <= 0:
+        return [], "unavailable", None
+    if any(v0 <= 0 or v1 <= 0 for _, v0, v1, _ in factors):
+        return [], "unavailable", None
+
     L = _log_mean(y0, y1)
+    if L is None:
+        return [], "unavailable", None
+
     total_delta = y1 - y0
     out: list[dict[str, Any]] = []
     for label, v0, v1, exp in factors:
-        if v0 <= 0 or v1 <= 0:
-            contrib = 0.0
-            pct_chg = 0.0
-        else:
-            contrib = L * exp * math.log(v1 / v0)
-            pct_chg = (v1 - v0) / v0 * 100.0
+        contrib = L * exp * math.log(v1 / v0)
+        pct_chg = (v1 - v0) / v0 * 100.0
         out.append({
             "driver": label,
             "baseline": round(v0, 5),
@@ -73,9 +75,12 @@ def _lmdi_decompose(
             "pct_change": round(pct_chg, 2),
             "contribution_to_kpi": round(contrib, 5),
             "share_of_change_pct": round((contrib / total_delta * 100.0) if abs(total_delta) > 1e-12 else 0.0, 2),
-            "type": "Mathematical Component",
+            "decomposition_view": "Multiplicative Component (LMDI)",
         })
-    return out
+    reconciled_sum = sum(d["contribution_to_kpi"] for d in out)
+    residual = total_delta - reconciled_sum
+    status = "reconciled" if abs(residual) <= max(1e-3, abs(total_delta) * 0.005) else "partial_residual"
+    return out, status, round(residual, 6)
 
 
 def _mix_rate_decomposition(
@@ -103,7 +108,6 @@ def _mix_rate_decomposition(
         w0, w1 = d0 / D0, d1 / D1
         rate0 = (n0 / d0 * multiplier) if d0 > 0 else 0.0
         rate1 = (n1 / d1 * multiplier) if d1 > 0 else 0.0
-        # Bennet exact symmetric decomposition: delta_R = sum( avg_w * delta_rate + avg_rate * delta_w )
         rate_eff = 0.5 * (w0 + w1) * (rate1 - rate0)
         mix_eff = 0.5 * (rate0 + rate1) * (w1 - w0)
         total_rate_eff += rate_eff
@@ -129,13 +133,126 @@ def _mix_rate_decomposition(
     }
 
 
+def _assess_month_completeness(tmp: pd.DataFrame, freq_hint: str | None) -> dict[str, dict[str, Any]]:
+    """Determine whether each YYYY-MM month has complete calendar coverage (P0 #3)."""
+    info: dict[str, dict[str, Any]] = {}
+    for ym, grp in tmp.groupby("_ym"):
+        yr, mo = [int(x) for x in str(ym).split("-")]
+        days_in_month = calendar.monthrange(yr, mo)[1]
+        distinct_days = int(grp["_dt"].dt.normalize().nunique())
+        if freq_hint == "weekly":
+            complete = distinct_days >= 4
+            expected = 4
+        elif freq_hint == "monthly":
+            complete = distinct_days >= 1
+            expected = 1
+        else:
+            # Daily data: allow up to 3 missing-gap days before flagging incomplete partial month
+            complete = distinct_days >= max(24, days_in_month - 4)
+            expected = days_in_month
+        info[str(ym)] = {"distinct_periods": distinct_days, "expected": expected, "is_complete": complete}
+    return info
+
+
+def _resolve_comparison_periods(
+    valid_months: list[tuple[str, float]],
+    completeness: dict[str, dict[str, Any]],
+    target_kpi: str,
+    requested_comp: str,
+    requested_base: str,
+    allow_worst: bool = False,
+) -> tuple[str, str, list[str]]:
+    """Deterministic period resolver (P0 #3):
+    - Defaults to LATEST COMPLETE comparable period vs preceding complete period.
+    - Respects explicit periods & resolves ambiguous multi-year month names clearly.
+    - Selects worst period ONLY when explicitly requested ('worst') or authorized discovery."""
+    notes: list[str] = []
+    month_list = [m for m, _ in valid_months]
+    complete_months = [m for m in month_list if completeness.get(m, {}).get("is_complete", True)]
+    incomplete_months = [m for m in month_list if not completeness.get(m, {}).get("is_complete", True)]
+    if incomplete_months:
+        notes.append(f"Incomplete period(s) flagged: {', '.join(incomplete_months)}.")
+
+    req_c = requested_comp.strip().lower()
+    req_b = requested_base.strip().lower()
+
+    month_names = {
+        "january": "01", "jan": "01", "february": "02", "feb": "02", "march": "03", "mar": "03",
+        "april": "04", "apr": "04", "may": "05", "june": "06", "jun": "06", "july": "07", "jul": "07",
+        "august": "08", "aug": "08", "september": "09", "sep": "09", "october": "10", "oct": "10",
+        "november": "11", "nov": "11", "december": "12", "dec": "12",
+    }
+
+    def _match_period(token: str) -> str | None:
+        if not token:
+            return None
+        if token in [m.lower() for m in month_list]:
+            return next(m for m in month_list if m.lower() == token)
+        # Check explicit year + month (e.g. "november 2024")
+        yr_m = re.search(r"(20\d{2})", token)
+        mo_num = next((num for name, num in month_names.items() if re.search(rf"\b{name}\b", token)), None)
+        if yr_m and mo_num:
+            cand = f"{yr_m.group(1)}-{mo_num}"
+            if cand in month_list:
+                return cand
+        if mo_num:
+            matches = [m for m in month_list if m.endswith(f"-{mo_num}")]
+            if len(matches) == 1:
+                return matches[0]
+            if len(matches) > 1:
+                notes.append(f"Multiple years found for month -{mo_num} ({', '.join(matches)}); selected most recent ({matches[-1]}). Specify year to override.")
+                return matches[-1]
+        return None
+
+    comp_month: str | None = None
+    if req_c in ("worst", "lowest", "worst_period") or (req_c == "auto_worst" and allow_worst):
+        higher_better = target_kpi not in ("cpa", "cpc", "cpm", "cac", "unsubscribe_rate", "bounce_rate")
+        pool = [(m, v) for m, v in valid_months if m in complete_months] or valid_months
+        deltas = []
+        for idx in range(1, len(pool)):
+            prev_v, cur_v = pool[idx - 1][1], pool[idx][1]
+            d = (cur_v - prev_v) / max(abs(prev_v), 1e-9)
+            score = -d if higher_better else d
+            deltas.append((score, pool[idx][0]))
+        deltas.sort(reverse=True)
+        comp_month = deltas[0][1] if deltas else pool[-1][0]
+        notes.append(f"Selected worst-performing shift period ({comp_month}) per explicit request.")
+    elif req_c and req_c not in ("latest", "latest_complete", "auto", "auto_latest_or_worst"):
+        comp_month = _match_period(req_c)
+
+    # Default: LATEST COMPLETE comparable period (P0 #3 — NEVER worst by default!)
+    if not comp_month:
+        comp_month = complete_months[-1] if complete_months else month_list[-1]
+        if comp_month != month_list[-1]:
+            notes.append(f"Excluded incomplete trailing period {month_list[-1]}; defaulted to latest complete period {comp_month}.")
+
+    comp_idx = month_list.index(comp_month)
+    # Baseline period: explicit, YoY ('last year'/'yoy'), or immediately preceding complete period
+    base_month: str | None = None
+    if req_b in ("last_year", "yoy", "prior_year"):
+        yr, mo = comp_month.split("-")
+        yoy_cand = f"{int(yr) - 1}-{mo}"
+        if yoy_cand in month_list:
+            base_month = yoy_cand
+        else:
+            notes.append(f"Prior-year comparison {yoy_cand} not present in dataset; fell back to preceding period.")
+    elif req_b:
+        base_month = _match_period(req_b)
+
+    if not base_month:
+        prev_complete = [m for m in complete_months if m < comp_month]
+        base_month = prev_complete[-1] if prev_complete else (month_list[comp_idx - 1] if comp_idx > 0 else month_list[0])
+
+    if not completeness.get(comp_month, {}).get("is_complete", True):
+        notes.append(f"Warning: Selected comparison period {comp_month} is incomplete ({completeness[comp_month]['distinct_periods']}/{completeness[comp_month]['expected']} days).")
+
+    return base_month, comp_month, notes
+
+
 def run_kpi_driver_decomposition(dataset_id: str, params: dict[str, Any] | None = None) -> AnalysisResult:
-    """Flagship §9 Automated Business Diagnostics: reconciles 100% of observed KPI change into
-    mathematical drivers, dimension mix-shift vs rate effects, and ranked hypotheses."""
+    """Flagship §9 Automated KPI Diagnostics (P0 #2, #3, #9 Remediated)."""
     params = params or {}
-    ds = get_dataset_detail(dataset_id)
-    df = parquet_store.read_dataframe(ds["parquet_path"])
-    mappings = get_dataset_mappings_dict(dataset_id)
+    ds, df, mappings, applied_context = load_filtered_dataset(dataset_id, params)
     profile = ds["profile"]
     concept_map = resolve_concept_columns(df, mappings)
 
@@ -150,47 +267,29 @@ def run_kpi_driver_decomposition(dataset_id: str, params: dict[str, Any] | None 
     tmp["_ym"] = tmp["_dt"].dt.to_period("M").astype(str)
     months = sorted(tmp["_ym"].unique().tolist())
     if len(months) < 2:
-        raise ValueError("Need at least 2 distinct monthly periods for KPI driver diagnostics.")
+        raise ValueError("Need at least 2 distinct monthly periods after filtering for KPI driver diagnostics.")
 
-    # Compute KPI by month
-    monthly_vals = []
+    completeness = _assess_month_completeness(tmp, profile.get("time_profile", {}).get("inferred_frequency"))
+    valid_months: list[tuple[str, float]] = []
     for m in months:
         sub = tmp[tmp["_ym"] == m]
         v = compute_kpi_value(sub, mappings, target_kpi)
-        monthly_vals.append((m, v))
-    valid_months = [(m, v) for m, v in monthly_vals if v is not None]
+        if v is not None:
+            valid_months.append((m, float(v)))
     if len(valid_months) < 2:
         raise ValueError(f"Insufficient valid data to compute KPI '{target_kpi}' across periods.")
 
-    # Resolve comparison period (explicit month, e.g. '2025-11' or 'november', or auto worst/latest)
-    requested_comp = str(params.get("comparison_period") or "").strip().lower()
-    comp_month = None
-    month_names = {"jan": "01", "feb": "02", "mar": "03", "apr": "04", "may": "05", "jun": "06", "jul": "07", "aug": "08", "sep": "09", "oct": "10", "nov": "11", "dec": "12"}
-    for m, _ in valid_months:
-        if requested_comp and (requested_comp == m.lower() or any(k in requested_comp and m.endswith(f"-{num}") for k, num in month_names.items())):
-            comp_month = m
-            break
-    if not comp_month:
-        # Auto-pick the period with the sharpest unfavorable shift if auto_latest_or_worst
-        if requested_comp in ("", "auto_latest_or_worst"):
-            higher_better = target_kpi not in ("cpa", "cpc", "cpm", "cac")
-            deltas = []
-            for idx in range(1, len(valid_months)):
-                prev_v, cur_v = valid_months[idx - 1][1], valid_months[idx][1]
-                d = (cur_v - prev_v) / max(abs(prev_v), 1e-9)
-                score = -d if higher_better else d
-                deltas.append((score, valid_months[idx][0]))
-            deltas.sort(reverse=True)
-            comp_month = deltas[0][1] if deltas and deltas[0][0] > 0.05 else valid_months[-1][0]
-        else:
-            comp_month = valid_months[-1][0]
-
-    comp_idx = [m for m, _ in valid_months].index(comp_month)
-    base_month = params.get("baseline_period") or (valid_months[comp_idx - 1][0] if comp_idx > 0 else valid_months[0][0])
+    base_month, comp_month, period_notes = _resolve_comparison_periods(
+        valid_months=valid_months,
+        completeness=completeness,
+        target_kpi=target_kpi,
+        requested_comp=str(params.get("comparison_period") or ""),
+        requested_base=str(params.get("baseline_period") or ""),
+        allow_worst=bool(params.get("allow_worst_selection", False)),
+    )
 
     base_df = tmp[tmp["_ym"] == base_month]
     comp_df = tmp[tmp["_ym"] == comp_month]
-
     t0 = compute_aggregate_totals(base_df, mappings)
     t1 = compute_aggregate_totals(comp_df, mappings)
     y0 = compute_kpi_value(base_df, mappings, target_kpi)
@@ -201,26 +300,43 @@ def run_kpi_driver_decomposition(dataset_id: str, params: dict[str, Any] | None 
     total_delta = y1 - y0
     total_delta_pct = (total_delta / abs(y0) * 100.0) if abs(y0) > 1e-12 else 0.0
 
-    # Exact LMDI multiplicative mathematical decomposition by KPI identity!
+    # Build exact LMDI multiplicative or additive identity based on available mapped fields
     math_drivers: list[dict[str, Any]] = []
+    recon_status = "unavailable"
+    unexplained_residual: float | None = None
+
     if target_kpi == "roas" and all(k in t0 and k in t1 for k in ("spend", "impressions", "clicks", "conversions", "revenue")):
-        # Exact identity: ROAS = (1000 / CPM) * CTR * CVR * AOV
-        cpm0, cpm1 = (t0["spend"] / t0["impressions"]) * 1000, (t1["spend"] / t1["impressions"]) * 1000
-        ctr0, ctr1 = t0["clicks"] / t0["impressions"], t1["clicks"] / t1["impressions"]
-        cvr0, cvr1 = t0["conversions"] / t0["clicks"], t1["conversions"] / t1["clicks"]
-        aov0, aov1 = t0["revenue"] / t0["conversions"], t1["revenue"] / t1["conversions"]
-        math_drivers = _lmdi_decompose(y0, y1, [
+        cpm0, cpm1 = (t0["spend"] / max(t0["impressions"], 1e-12)) * 1000, (t1["spend"] / max(t1["impressions"], 1e-12)) * 1000
+        ctr0, ctr1 = t0["clicks"] / max(t0["impressions"], 1e-12), t1["clicks"] / max(t1["impressions"], 1e-12)
+        cvr0, cvr1 = t0["conversions"] / max(t0["clicks"], 1e-12), t1["conversions"] / max(t1["clicks"], 1e-12)
+        aov0, aov1 = t0["revenue"] / max(t0["conversions"], 1e-12), t1["revenue"] / max(t1["conversions"], 1e-12)
+        math_drivers, recon_status, unexplained_residual = _lmdi_decompose(y0, y1, [
             ("CPM (Media Cost)", cpm0, cpm1, -1.0),
             ("CTR (Click-Through Rate)", ctr0, ctr1, 1.0),
             ("CVR (Conversion Rate)", cvr0, cvr1, 1.0),
             ("AOV (Average Order Value)", aov0, aov1, 1.0),
         ])
+    elif target_kpi == "revenue" and all(k in t0 and k in t1 for k in ("sends", "deliveries", "opens", "clicks", "conversions", "revenue")):
+        # Owned-channel Email/SMS Revenue = Sends * DeliveryRate * OpenRate * CTOR * CVR * AOV
+        dr0, dr1 = t0["deliveries"] / max(t0["sends"], 1e-12), t1["deliveries"] / max(t1["sends"], 1e-12)
+        or0, or1 = t0["opens"] / max(t0["deliveries"], 1e-12), t1["opens"] / max(t1["deliveries"], 1e-12)
+        ct0, ct1 = t0["clicks"] / max(t0["opens"], 1e-12), t1["clicks"] / max(t1["opens"], 1e-12)
+        cv0, cv1 = t0["conversions"] / max(t0["clicks"], 1e-12), t1["conversions"] / max(t1["clicks"], 1e-12)
+        ao0, ao1 = t0["revenue"] / max(t0["conversions"], 1e-12), t1["revenue"] / max(t1["conversions"], 1e-12)
+        math_drivers, recon_status, unexplained_residual = _lmdi_decompose(y0, y1, [
+            ("Outbound Sends Volume", t0["sends"], t1["sends"], 1.0),
+            ("Delivery Rate", dr0, dr1, 1.0),
+            ("Open Rate", or0, or1, 1.0),
+            ("Click-to-Open Rate (CTOR)", ct0, ct1, 1.0),
+            ("Conversion Rate (CVR)", cv0, cv1, 1.0),
+            ("Average Order Value (AOV)", ao0, ao1, 1.0),
+        ])
     elif target_kpi == "revenue" and all(k in t0 and k in t1 for k in ("spend", "impressions", "clicks", "conversions", "revenue")):
-        cpm0, cpm1 = (t0["spend"] / t0["impressions"]) * 1000, (t1["spend"] / t1["impressions"]) * 1000
-        ctr0, ctr1 = t0["clicks"] / t0["impressions"], t1["clicks"] / t1["impressions"]
-        cvr0, cvr1 = t0["conversions"] / t0["clicks"], t1["conversions"] / t1["clicks"]
-        aov0, aov1 = t0["revenue"] / t0["conversions"], t1["revenue"] / t1["conversions"]
-        math_drivers = _lmdi_decompose(y0, y1, [
+        cpm0, cpm1 = (t0["spend"] / max(t0["impressions"], 1e-12)) * 1000, (t1["spend"] / max(t1["impressions"], 1e-12)) * 1000
+        ctr0, ctr1 = t0["clicks"] / max(t0["impressions"], 1e-12), t1["clicks"] / max(t1["impressions"], 1e-12)
+        cvr0, cvr1 = t0["conversions"] / max(t0["clicks"], 1e-12), t1["conversions"] / max(t1["clicks"], 1e-12)
+        aov0, aov1 = t0["revenue"] / max(t0["conversions"], 1e-12), t1["revenue"] / max(t1["conversions"], 1e-12)
+        math_drivers, recon_status, unexplained_residual = _lmdi_decompose(y0, y1, [
             ("Media Spend Volume", t0["spend"], t1["spend"], 1.0),
             ("CPM (Media Cost)", cpm0, cpm1, -1.0),
             ("CTR (Click-Through Rate)", ctr0, ctr1, 1.0),
@@ -228,55 +344,59 @@ def run_kpi_driver_decomposition(dataset_id: str, params: dict[str, Any] | None 
             ("AOV (Average Order Value)", aov0, aov1, 1.0),
         ])
     elif target_kpi == "revenue" and all(k in t0 and k in t1 for k in ("conversions", "revenue")):
-        aov0, aov1 = t0["revenue"] / t0["conversions"], t1["revenue"] / t1["conversions"]
-        math_drivers = _lmdi_decompose(y0, y1, [
+        aov0, aov1 = t0["revenue"] / max(t0["conversions"], 1e-12), t1["revenue"] / max(t1["conversions"], 1e-12)
+        math_drivers, recon_status, unexplained_residual = _lmdi_decompose(y0, y1, [
             ("Conversion Volume", t0["conversions"], t1["conversions"], 1.0),
             ("AOV (Average Order Value)", aov0, aov1, 1.0),
         ])
     elif target_kpi == "cpa" and all(k in t0 and k in t1 for k in ("spend", "impressions", "clicks", "conversions")):
-        # Exact identity: CPA = (CPM / 1000) / (CTR * CVR)
-        cpm0, cpm1 = (t0["spend"] / t0["impressions"]) * 1000, (t1["spend"] / t1["impressions"]) * 1000
-        ctr0, ctr1 = t0["clicks"] / t0["impressions"], t1["clicks"] / t1["impressions"]
-        cvr0, cvr1 = t0["conversions"] / t0["clicks"], t1["conversions"] / t1["clicks"]
-        math_drivers = _lmdi_decompose(y0, y1, [
+        cpm0, cpm1 = (t0["spend"] / max(t0["impressions"], 1e-12)) * 1000, (t1["spend"] / max(t1["impressions"], 1e-12)) * 1000
+        ctr0, ctr1 = t0["clicks"] / max(t0["impressions"], 1e-12), t1["clicks"] / max(t1["impressions"], 1e-12)
+        cvr0, cvr1 = t0["conversions"] / max(t0["clicks"], 1e-12), t1["conversions"] / max(t1["clicks"], 1e-12)
+        math_drivers, recon_status, unexplained_residual = _lmdi_decompose(y0, y1, [
             ("CPM (Media Cost)", cpm0, cpm1, 1.0),
             ("CTR (Click-Through Rate)", ctr0, ctr1, -1.0),
             ("CVR (Conversion Rate)", cvr0, cvr1, -1.0),
         ])
     elif target_kpi == "cpc" and all(k in t0 and k in t1 for k in ("spend", "impressions", "clicks")):
-        cpm0, cpm1 = (t0["spend"] / t0["impressions"]) * 1000, (t1["spend"] / t1["impressions"]) * 1000
-        ctr0, ctr1 = t0["clicks"] / t0["impressions"], t1["clicks"] / t1["impressions"]
-        math_drivers = _lmdi_decompose(y0, y1, [("CPM", cpm0, cpm1, 1.0), ("CTR", ctr0, ctr1, -1.0)])
-    elif target_kpi in ("roas", "mer") and all(k in t0 and k in t1 for k in ("revenue", "spend")):
-        math_drivers = _lmdi_decompose(y0, y1, [("Revenue", t0["revenue"], t1["revenue"], 1.0), ("Spend", t0["spend"], t1["spend"], -1.0)])
-    elif target_kpi in ("cpm", "ctr", "cvr", "aov", "cac"):
+        cpm0, cpm1 = (t0["spend"] / max(t0["impressions"], 1e-12)) * 1000, (t1["spend"] / max(t1["impressions"], 1e-12)) * 1000
+        ctr0, ctr1 = t0["clicks"] / max(t0["impressions"], 1e-12), t1["clicks"] / max(t1["impressions"], 1e-12)
+        math_drivers, recon_status, unexplained_residual = _lmdi_decompose(y0, y1, [("CPM", cpm0, cpm1, 1.0), ("CTR", ctr0, ctr1, -1.0)])
+    elif target_kpi == "contribution_margin" and all(k in t0 and k in t1 for k in ("revenue", "spend")):
+        # Exact additive decomposition for Contribution Margin = 1 - (Spend / Revenue)
+        sr0 = t0["spend"] / max(t0["revenue"], 1e-12)
+        sr1 = t1["spend"] / max(t1["revenue"], 1e-12)
+        sub_drivers, recon_status, sub_res = _lmdi_decompose(sr0, sr1, [("Spend", t0["spend"], t1["spend"], 1.0), ("Revenue", t0["revenue"], t1["revenue"], -1.0)])
+        for d in sub_drivers:
+            d["contribution_to_kpi"] = round(-d["contribution_to_kpi"], 5)
+            d["share_of_change_pct"] = round((d["contribution_to_kpi"] / total_delta * 100.0) if abs(total_delta) > 1e-12 else 0.0, 2)
+        math_drivers = sub_drivers
+        unexplained_residual = round(-sub_res, 6) if sub_res is not None else None
+    elif target_kpi in ("roas", "mer", "cpm", "ctr", "cvr", "aov", "cac", "open_rate", "ctor", "delivery_rate", "unsubscribe_rate", "revenue_per_send"):
         pair_map = {
-            "cpm": ("spend", "impressions"),
-            "ctr": ("clicks", "impressions"),
-            "cvr": ("conversions", "clicks"),
-            "aov": ("revenue", "conversions"),
-            "cac": ("spend", "new_customers"),
+            "roas": ("revenue", "spend"), "mer": ("revenue", "spend"), "cpm": ("spend", "impressions"),
+            "ctr": ("clicks", "impressions"), "cvr": ("conversions", "clicks"), "aov": ("revenue", "conversions"),
+            "cac": ("spend", "new_customers"), "open_rate": ("opens", "deliveries"), "ctor": ("clicks", "opens"),
+            "delivery_rate": ("deliveries", "sends"), "unsubscribe_rate": ("unsubscribes", "deliveries"),
+            "revenue_per_send": ("revenue", "sends"),
         }
         num_k, den_k = pair_map[target_kpi]
-        if num_k in t0 and den_k in t0:
-            math_drivers = _lmdi_decompose(y0, y1, [(num_k.title(), t0[num_k], t1[num_k], 1.0), (den_k.title(), t0[den_k], t1[den_k], -1.0)])
+        if num_k in t0 and den_k in t0 and num_k in t1 and den_k in t1:
+            math_drivers, recon_status, unexplained_residual = _lmdi_decompose(
+                y0, y1, [(num_k.replace("_", " ").title(), t0[num_k], t1[num_k], 1.0), (den_k.replace("_", " ").title(), t0[den_k], t1[den_k], -1.0)]
+            )
 
     math_drivers.sort(key=lambda x: abs(x["contribution_to_kpi"]), reverse=True)
-    reconciled_sum = sum(d["contribution_to_kpi"] for d in math_drivers)
-    reconciliation_error = abs(reconciled_sum - total_delta) if math_drivers else 0.0
+    reconciled_sum = round(sum(d["contribution_to_kpi"] for d in math_drivers), 6) if math_drivers else None
+    reconciliation_error = round(abs(unexplained_residual), 6) if unexplained_residual is not None else None
 
-    # Dimension Mix-Shift vs Rate-Change Decomposition across Channel, Geography, Campaign, Creative
+    # Dimension Mix-Shift vs Rate-Change Decomposition (kept strictly separate from LMDI to avoid double-counting!)
     mix_reports: list[dict[str, Any]] = []
     kpi_ratio_cols = {
-        "roas": ("revenue", "spend", 1.0),
-        "mer": ("revenue", "spend", 1.0),
-        "cpa": ("spend", "conversions", 1.0),
-        "cpc": ("spend", "clicks", 1.0),
-        "cpm": ("spend", "impressions", 1000.0),
-        "ctr": ("clicks", "impressions", 1.0),
-        "cvr": ("conversions", "clicks", 1.0),
-        "aov": ("revenue", "conversions", 1.0),
-        "cac": ("spend", "new_customers", 1.0),
+        "roas": ("revenue", "spend", 1.0), "mer": ("revenue", "spend", 1.0), "cpa": ("spend", "conversions", 1.0),
+        "cpc": ("spend", "clicks", 1.0), "cpm": ("spend", "impressions", 1000.0), "ctr": ("clicks", "impressions", 1.0),
+        "cvr": ("conversions", "clicks", 1.0), "aov": ("revenue", "conversions", 1.0), "cac": ("spend", "new_customers", 1.0),
+        "open_rate": ("opens", "deliveries", 1.0), "ctor": ("clicks", "opens", 1.0), "revenue_per_send": ("revenue", "sends", 1.0),
     }
     if target_kpi in kpi_ratio_cols:
         num_c_key, den_c_key, mult = kpi_ratio_cols[target_kpi]
@@ -285,22 +405,21 @@ def run_kpi_driver_decomposition(dataset_id: str, params: dict[str, Any] | None 
         if num_col and den_col:
             for dim_concept in ("channel", "geography", "campaign", "creative"):
                 d_col = concept_map.get(dim_concept)
-                if d_col and d_col in df.columns:
+                if d_col and d_col in df.columns and df[d_col].nunique() >= 2:
                     mix_reports.append(_mix_rate_decomposition(base_df, comp_df, d_col, num_col, den_col, mult))
 
-    # Build Waterfall / Driver Bar Chart & Monthly Trend Chart
     charts: list[ChartSpec] = []
     if math_drivers:
         charts.append(
             make_bar_chart(
                 "kpi_driver_waterfall",
-                f"Exact Mathematical Drivers of {target_kpi.upper()} Change ({base_month} -> {comp_month})",
+                f"View A: Mathematical Component Drivers of {target_kpi.upper()} ({base_month} -> {comp_month})",
                 [d["driver"] for d in math_drivers],
                 [round(d["contribution_to_kpi"], 4) for d in math_drivers],
-                series_name=f"Contribution to {target_kpi.upper()} Delta",
+                series_name=f"LMDI Contribution to {target_kpi.upper()} Delta",
                 horizontal=True,
                 color_by_sign=True,
-                subtitle=f"Total Delta = {total_delta:+.4f} | Reconciled Sum = {reconciled_sum:+.4f} (Zero Double-Counting)",
+                subtitle=f"Total Delta = {total_delta:+.4f} | Reconciled Sum = {reconciled_sum:+.4f} | Status: {recon_status}",
             )
         )
     if mix_reports:
@@ -309,54 +428,58 @@ def run_kpi_driver_decomposition(dataset_id: str, params: dict[str, Any] | None 
         charts.append(
             make_bar_chart(
                 "kpi_mix_rate_bar",
-                f"Where It Changed: {primary_mix['dimension'].title()} Total Impact (Rate vs Mix)",
+                f"View B (Independent): {primary_mix['dimension'].title()} Rate vs Mix-Shift Impact",
                 [s["segment"] for s in segs],
                 [round(s["total_effect"], 4) for s in segs],
-                series_name="Total KPI Impact",
+                series_name="Segment KPI Impact",
                 horizontal=True,
                 color_by_sign=True,
-                subtitle=f"Rate Effect: {primary_mix['total_rate_effect']:+.4f} | Mix-Shift Effect: {primary_mix['total_mix_effect']:+.4f}",
+                subtitle=f"Rate Effect: {primary_mix['total_rate_effect']:+.4f} | Mix-Shift Effect: {primary_mix['total_mix_effect']:+.4f} (Do NOT add to View A)",
             )
         )
     charts.append(
         make_line_chart(
             "kpi_diag_trend",
-            f"Monthly {target_kpi.upper()} Context",
+            f"Monthly {target_kpi.upper()} Trajectory",
             [m for m, _ in valid_months],
             [{"name": target_kpi.upper(), "data": [clean_num(v) for _, v in valid_months]}],
         )
     )
 
-    # Separate observed mathematical facts from business hypotheses
     top_driver = math_drivers[0] if math_drivers else None
-    hypotheses = [
-        "Seasonal auction competition or holiday CPM inflation may explain rising media unit costs (verify against external auction benchmarks).",
-        "Landing page, checkout friction, or promotional mix changes may explain conversion rate shifts (requires site/promo telemetry).",
-        "Creative wearout or audience saturation in high-spend channels warrants checking creative-level CTR decay.",
-    ]
-    if profile["time_profile"]["missing_periods_count"] > 0:
-        hypotheses.insert(0, f"Data completeness note: {profile['time_profile']['missing_periods_count']} missing date period(s) exist in the dataset—confirm no tracking outage overlapped {comp_month}.")
+    warnings = list(period_notes) + list(applied_context.get("filter_warnings", []))
+    if recon_status == "unavailable":
+        warnings.append(
+            f"Mathematical component decomposition (LMDI) is unavailable for '{target_kpi}' (missing sub-components or non-positive values in {base_month}/{comp_month}). "
+            "No complete component reconciliation is claimed."
+        )
+    elif recon_status == "partial_residual":
+        warnings.append(f"Partial reconciliation: unexplained residual of {unexplained_residual:+.5f} remains.")
 
     summary = (
-        f"{target_kpi.upper()} changed by {total_delta_pct:+.1f}% from {y0:,.3f} ({base_month}) to {y1:,.3f} ({comp_month}), "
-        f"a net delta of {total_delta:+.4f}."
+        f"{target_kpi.upper()} moved {total_delta_pct:+.1f}% from {y0:,.3f} ({base_month}) to {y1:,.3f} ({comp_month}), "
+        f"a net change of {total_delta:+.4f} across {len(base_df) + len(comp_df):,} filtered records."
     )
-    if top_driver:
+    if top_driver and recon_status == "reconciled":
         summary += (
-            f" Exact mathematical decomposition reconciles 100% of this change: the largest driver was "
-            f"{top_driver['driver']} ({top_driver['pct_change']:+.1f}% shift, contributing {top_driver['contribution_to_kpi']:+.4f} "
-            f"or {top_driver['share_of_change_pct']:.1f}% of the total change)."
+            f" Component decomposition (View A) reconciles the change: largest mathematical driver was "
+            f"{top_driver['driver']} ({top_driver['pct_change']:+.1f}%, contributing {top_driver['contribution_to_kpi']:+.4f} "
+            f"or {top_driver['share_of_change_pct']:.1f}% of the delta)."
         )
+    elif recon_status == "unavailable":
+        summary += " Multiplicative component decomposition was unavailable due to missing sub-metrics or non-positive totals."
+
     if mix_reports:
         pm = mix_reports[0]
         summary += (
-            f" Across {pm['dimension']}, within-segment rate changes contributed {pm['total_rate_effect']:+.4f} while "
-            f"budget/volume mix shifts contributed {pm['total_mix_effect']:+.4f}."
+            f" Independently by {pm['dimension']} (View B — separate lens, not additive with View A), "
+            f"within-segment rate changes accounted for {pm['total_rate_effect']:+.4f} and mix shifts for {pm['total_mix_effect']:+.4f}."
         )
 
     hm = [
         VerifiedMetric(metric_id="kpi_baseline", label=f"{target_kpi.upper()} ({base_month})", value=round(y0, 4), formatted=f"{y0:,.3f}", classification=EvidentiaryClass.OBSERVED),
         VerifiedMetric(metric_id="kpi_comparison", label=f"{target_kpi.upper()} ({comp_month})", value=round(y1, 4), formatted=f"{y1:,.3f}", delta=round(total_delta, 4), delta_pct=round(total_delta_pct, 2), classification=EvidentiaryClass.OBSERVED),
+        VerifiedMetric(metric_id="reconciliation_status", label="Decomposition Status", value=recon_status, formatted=recon_status.replace("_", " ").title(), classification=EvidentiaryClass.OBSERVED),
     ]
     if top_driver:
         hm.append(
@@ -368,51 +491,70 @@ def run_kpi_driver_decomposition(dataset_id: str, params: dict[str, Any] | None 
                 classification=EvidentiaryClass.OBSERVED,
             )
         )
-    if mix_reports:
-        hm.append(
-            VerifiedMetric(
-                metric_id="mix_shift_effect",
-                label=f"{mix_reports[0]['dimension'].title()} Mix Shift",
-                value=mix_reports[0]["total_mix_effect"],
-                formatted=f"{mix_reports[0]['total_mix_effect']:+.4f}",
-                classification=EvidentiaryClass.OBSERVED,
-            )
-        )
 
     tables: list[TableData] = []
     if math_drivers:
-        tables.append(TableData(table_id="math_drivers_table", title="Exact Mathematical Driver Decomposition (LMDI)", columns=list(math_drivers[0].keys()), rows=math_drivers, total_rows=len(math_drivers)))
+        tables.append(TableData(table_id="math_drivers_table", title="View A: Mathematical Component Decomposition (LMDI)", columns=list(math_drivers[0].keys()), rows=math_drivers, total_rows=len(math_drivers)))
     for mr in mix_reports[:2]:
         if mr["segments"]:
-            tables.append(TableData(table_id=f"mix_table_{mr['dimension']}", title=f"{mr['dimension'].title()} Rate vs. Mix-Shift Breakdown", columns=list(mr["segments"][0].keys()), rows=mr["segments"][:15], total_rows=len(mr["segments"])))
+            tables.append(TableData(table_id=f"mix_table_{mr['dimension']}", title=f"View B (Independent): {mr['dimension'].title()} Rate vs. Mix-Shift Breakdown", columns=list(mr["segments"][0].keys()), rows=mr["segments"][:15], total_rows=len(mr["segments"])))
+
+    incomplete_flagged = [w.split("flagged: ", 1)[1].rstrip(".").split(", ") for w in period_notes if "Incomplete period(s) flagged:" in w]
+    incomplete_flat = [x for sub in incomplete_flagged for x in sub]
+
+    applied_context.update({
+        "selected_metric": target_kpi,
+        "baseline_period": base_month,
+        "comparison_period": comp_month,
+        "period_rows_used": len(base_df) + len(comp_df),
+        "incomplete_periods_flagged": incomplete_flat,
+    })
+
+    qchecks = [
+        QualityCheck(
+            check_id="lmdi_reconciliation",
+            label="Mathematical Component Reconciliation",
+            passed=(recon_status == "reconciled"),
+            severity="info" if recon_status == "reconciled" else "warning",
+            observed=reconciliation_error if reconciliation_error is not None else "unavailable",
+            threshold="< 0.001 (when available)",
+            message=(
+                f"Reconciled exactly (residual={unexplained_residual:+.6f}). View A (LMDI) and View B (Mix-Shift) are independent decompositions—do not sum across views."
+                if recon_status == "reconciled"
+                else f"Decomposition status is '{recon_status}'; complete component reconciliation is not claimed."
+            ),
+        )
+    ]
 
     res = AnalysisResult(
         analysis_id=db.new_id("anl"),
         project_id=ds["project_id"],
         dataset_id=dataset_id,
         title=f"Automated KPI Driver Diagnostics — {target_kpi.upper()} ({base_month} vs {comp_month})",
-        question=params.get("question", f"Why did {target_kpi.upper()} change in {comp_month}?"),
+        question=params.get("question", f"Diagnose {target_kpi.upper()} change ({base_month} vs {comp_month})"),
         category=QuestionCategory.DIAGNOSTIC,
         classification=EvidentiaryClass.OBSERVED,
+        status="partial" if recon_status == "unavailable" else "completed",
         executive_summary=summary,
         headline_metrics=hm,
         charts=charts,
         tables=tables,
         evidence_facts={m.metric_id: m for m in hm},
         business_implications=[
-            "Observed mathematical drivers (CPM, CTR, CVR, AOV) and mix-shift contributions reconcile cleanly without double-counting.",
-            *[f"[Hypothesis] {h}" for h in hypotheses],
+            "View A (component drivers) and View B (dimension mix-shift vs rate) each independently explain 100% of the KPI change—do not add them together.",
+            "[Hypothesis] External auction CPM shifts, promotional calendars, creative wearout, or landing-page friction warrant operational validation.",
         ],
         recommended_actions=[
-            {"action": f"Address primary driver ({top_driver['driver'] if top_driver else 'efficiency shift'}) first—highest verified mathematical leverage.", "priority": "High"},
-            {"action": "Run Creative Fatigue and Geographic Opportunity diagnostics on affected channels.", "priority": "High"},
-            {"action": "Simulate budget reallocation away from negative mix-shift channels in Scenario Lab.", "priority": "Medium"},
+            {"action": f"Investigate '{top_driver['driver']}' first—largest verified mathematical contributor." if top_driver else "Review dimension breakdown and verify sub-metric completeness.", "priority": "High"},
+            {"action": "Inspect creative fatigue or market-level rate changes in affected segments.", "priority": "Medium"},
         ],
         follow_up_questions=[
+            "Break that down by market",
             "Are our campaigns experiencing creative fatigue?",
-            "Which geographic markets contributed most to this decline?",
-            "What happens if we shift budget away from lower-efficiency channels?",
+            "Now compare it against last year",
         ],
+        applied_context=applied_context,
+        warnings=warnings,
         methodology=MethodologyLayer(
             method_id="kpi_driver_decomposition",
             method_name="Automated KPI Driver Decomposition",
@@ -422,23 +564,19 @@ def run_kpi_driver_decomposition(dataset_id: str, params: dict[str, Any] | None 
             dataset_id=dataset_id,
             dataset_name=ds["name"],
             row_count_used=len(base_df) + len(comp_df),
-            parameters={"target_kpi": target_kpi, "baseline_period": base_month, "comparison_period": comp_month},
-            transformations=["Aggregated numerator and denominator totals strictly by period and dimension.", "Applied Logarithmic Mean Divisia Index (LMDI) and Bennet symmetric rate/mix decomposition."],
-            diagnostics={"reconciliation_error": round(reconciliation_error, 8), "base_rows": len(base_df), "comp_rows": len(comp_df)},
-            quality_checks=[
-                QualityCheck(
-                    check_id="exact_reconciliation",
-                    label="Mathematical Reconciliation",
-                    passed=reconciliation_error < 1e-3,
-                    severity="info" if reconciliation_error < 1e-3 else "warning",
-                    observed=round(reconciliation_error, 6),
-                    threshold="< 0.001",
-                    message="Component contributions sum exactly to observed total KPI delta without double-counting.",
-                )
-            ],
-            limitations=["Mathematical decomposition proves exact accounting contributions; underlying business root causes remain hypotheses requiring operational verification or experimentation."],
+            parameters={"target_kpi": target_kpi, "baseline_period": base_month, "comparison_period": comp_month, "filters": applied_context["applied_filters"]},
+            transformations=["Applied centralized analytical filters prior to period aggregation.", "Recalculated KPIs strictly from base numerator/denominator totals.", "Separated LMDI component decomposition (View A) from Bennet mix-shift decomposition (View B)."],
+            diagnostics={
+                "reconciliation_status": recon_status,
+                "reconciliation_error": reconciliation_error,
+                "unexplained_residual": unexplained_residual,
+                "base_rows": len(base_df),
+                "comp_rows": len(comp_df),
+            },
+            quality_checks=qchecks,
+            limitations=["Mathematical decomposition proves accounting contributions; underlying business causes remain hypotheses until validated experimentally."],
             code_reference="backend/analytics/diagnostic.py::run_kpi_driver_decomposition",
-            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "kpi": target_kpi, "base": base_month, "comp": comp_month}),
+            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "kpi": target_kpi, "base": base_month, "comp": comp_month, "filters": applied_context["applied_filters"]}),
         ),
     )
     return persist_analysis_result(res)
@@ -446,9 +584,7 @@ def run_kpi_driver_decomposition(dataset_id: str, params: dict[str, Any] | None 
 
 def run_correlation_analysis(dataset_id: str, params: dict[str, Any] | None = None) -> AnalysisResult:
     params = params or {}
-    ds = get_dataset_detail(dataset_id)
-    df = parquet_store.read_dataframe(ds["parquet_path"])
-    mappings = get_dataset_mappings_dict(dataset_id)
+    ds, df, mappings, applied_context = load_filtered_dataset(dataset_id, params)
     profile = ds["profile"]
     concept_map = resolve_concept_columns(df, mappings)
 
@@ -460,14 +596,12 @@ def run_correlation_analysis(dataset_id: str, params: dict[str, Any] | None = No
 
     sub = df[[target] + features].dropna()
     if len(sub) < 10:
-        raise ValueError("Insufficient complete rows (< 10) for correlation analysis.")
+        raise ValueError("Insufficient complete rows (< 10) for correlation analysis after filtering.")
 
-    # Mutual Information
     X = sub[features].values.astype(float)
     y = sub[target].values.astype(float)
     mi_scores = mutual_info_regression(X, y, random_state=42)
 
-    # VIF for multicollinearity
     vif_map: dict[str, float | None] = {}
     if len(features) >= 2:
         X_std = (X - X.mean(axis=0)) / np.where(X.std(axis=0) > 1e-12, X.std(axis=0), 1.0)
@@ -516,17 +650,17 @@ def run_correlation_analysis(dataset_id: str, params: dict[str, Any] | None = No
 
     top = rows[0]
     summary = (
-        f"Evaluated {len(rows)} variables against '{target}' (n={len(sub):,}). "
+        f"Evaluated {len(rows)} variables against '{target}' across {len(sub):,} filtered observations. "
         f"Strongest linear relationship: '{top['feature']}' (Pearson r={top['pearson_r']:.3f}, Spearman={top['spearman_rho']:.3f}, Mutual Info={top['mutual_info']:.3f})."
     )
     if high_vif:
-        summary += f" Multicollinearity warning: VIF > 5 detected in {', '.join(high_vif)}—prefer regularized regression or MMM."
+        summary += f" Multicollinearity warning: VIF > 5 detected in {', '.join(high_vif)}."
 
     hm = [
         VerifiedMetric(metric_id="strongest_feature", label="Strongest Predictor", value=top["pearson_r"], formatted=f"{top['feature']} (r={top['pearson_r']:.3f})", classification=EvidentiaryClass.OBSERVED),
         VerifiedMetric(metric_id="high_vif_count", label="Collinear Features (VIF>5)", value=len(high_vif), formatted=str(len(high_vif)), classification=EvidentiaryClass.OBSERVED),
     ]
-
+    applied_context["selected_metric"] = target
     res = AnalysisResult(
         analysis_id=db.new_id("anl"),
         project_id=ds["project_id"],
@@ -540,14 +674,9 @@ def run_correlation_analysis(dataset_id: str, params: dict[str, Any] | None = No
         charts=[chart],
         tables=[TableData(table_id="corr_table", title="Relationship & Multicollinearity Matrix", columns=list(rows[0].keys()), rows=rows, total_rows=len(rows))],
         evidence_facts={m.metric_id: m for m in hm},
-        business_implications=[
-            "Compares linear (Pearson), monotonic (Spearman/Kendall), and nonlinear (Mutual Information) association strength.",
-            "Flags multicollinearity (VIF > 5) before running unregularized multiple regression.",
-        ],
-        recommended_actions=[
-            {"action": f"Run Equation Discovery or Multi-Model Regression targeting '{target}'.", "priority": "High"},
-            {"action": f"Test lagged carryover effects for '{top['feature']}'.", "priority": "Medium"},
-        ],
+        applied_context=applied_context,
+        business_implications=["Compares linear (Pearson), monotonic (Spearman/Kendall), and nonlinear (Mutual Information) association strength while flagging collinearity (VIF > 5)."],
+        recommended_actions=[{"action": f"Run Equation Discovery or Multi-Model Regression targeting '{target}'.", "priority": "High"}],
         follow_up_questions=[f"Run regression comparison predicting {target}", f"Are there diminishing returns in {top['feature']}?"],
         methodology=MethodologyLayer(
             method_id="correlation_matrix",
@@ -558,11 +687,11 @@ def run_correlation_analysis(dataset_id: str, params: dict[str, Any] | None = No
             dataset_id=dataset_id,
             dataset_name=ds["name"],
             row_count_used=len(sub),
-            parameters={"target_column": target, "feature_columns": features},
+            parameters={"target_column": target, "feature_columns": features, "filters": applied_context["applied_filters"]},
             quality_checks=[QualityCheck(check_id="vif_check", label="Multicollinearity (VIF <= 5)", passed=len(high_vif) == 0, severity="warning" if high_vif else "info", observed=len(high_vif), threshold="0 features > 5", message=f"Found {len(high_vif)} collinear predictor(s).")],
             limitations=["Statistical association does not establish causation."],
             code_reference="backend/analytics/diagnostic.py::run_correlation_analysis",
-            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "correlation_matrix", "target": target}),
+            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "correlation_matrix", "target": target, "filters": applied_context["applied_filters"]}),
         ),
     )
     return persist_analysis_result(res)
@@ -570,9 +699,7 @@ def run_correlation_analysis(dataset_id: str, params: dict[str, Any] | None = No
 
 def run_lag_analysis(dataset_id: str, params: dict[str, Any] | None = None) -> AnalysisResult:
     params = params or {}
-    ds = get_dataset_detail(dataset_id)
-    df = parquet_store.read_dataframe(ds["parquet_path"])
-    mappings = get_dataset_mappings_dict(dataset_id)
+    ds, df, mappings, applied_context = load_filtered_dataset(dataset_id, params)
     profile = ds["profile"]
     concept_map = resolve_concept_columns(df, mappings)
 
@@ -596,7 +723,6 @@ def run_lag_analysis(dataset_id: str, params: dict[str, Any] | None = None) -> A
         lag_rows.append({"lag_periods": lag, "pearson_r": round(float(r), 4), "p_value": round(float(p), 5), "n": int(len(valid))})
 
     best = max(lag_rows, key=lambda x: x["pearson_r"])
-    # Estimate simple geometric adstock decay alpha grid
     best_alpha, best_adstock_r = 0.0, lag_rows[0]["pearson_r"]
     x_raw = agg[predictor].values.astype(float)
     y_raw = agg[target].values.astype(float)
@@ -622,6 +748,7 @@ def run_lag_analysis(dataset_id: str, params: dict[str, Any] | None = None) -> A
         VerifiedMetric(metric_id="adstock_alpha", label="Est. Adstock Decay", value=round(best_alpha, 2), formatted=f"{best_alpha:.2f}", classification=EvidentiaryClass.ESTIMATED),
         VerifiedMetric(metric_id="adstock_r", label="Adstocked r", value=round(best_adstock_r, 3), formatted=f"{best_adstock_r:.3f}", classification=EvidentiaryClass.ESTIMATED),
     ]
+    applied_context["selected_metric"] = target
     res = AnalysisResult(
         analysis_id=db.new_id("anl"),
         project_id=ds["project_id"],
@@ -630,12 +757,13 @@ def run_lag_analysis(dataset_id: str, params: dict[str, Any] | None = None) -> A
         question=params.get("question", f"Does {predictor} have lagged carryover effects on {target}?"),
         category=QuestionCategory.DIAGNOSTIC,
         classification=EvidentiaryClass.ESTIMATED,
-        executive_summary=f"Cross-correlation peaks at lag {best['lag_periods']} period(s) (r={best['pearson_r']:.3f}). Applying geometric adstock decay alpha={best_alpha:.2f} raises correlation to r={best_adstock_r:.3f}.",
+        executive_summary=f"Cross-correlation peaks at lag {best['lag_periods']} period(s) (r={best['pearson_r']:.3f}). Applying geometric adstock decay alpha={best_alpha:.2f} yields r={best_adstock_r:.3f}.",
         headline_metrics=hm,
         charts=[chart],
         tables=[TableData(table_id="lag_table", title="Lag Cross-Correlation Table", columns=list(lag_rows[0].keys()), rows=lag_rows, total_rows=len(lag_rows))],
         evidence_facts={m.metric_id: m for m in hm},
-        business_implications=["Carryover effects mean same-period ROAS understates true medium-term impact for upper-funnel channels."],
+        applied_context=applied_context,
+        business_implications=["Carryover effects mean same-period attribution can understate medium-term impact for awareness channels."],
         recommended_actions=[{"action": "Include lagged terms in Equation Discovery or run full Adstock + Hill MMM.", "priority": "High"}],
         follow_up_questions=["Run Marketing Mix Modeling with Adstock carryover", "Run Equation Discovery with lags"],
         methodology=MethodologyLayer(
@@ -647,10 +775,10 @@ def run_lag_analysis(dataset_id: str, params: dict[str, Any] | None = None) -> A
             dataset_id=dataset_id,
             dataset_name=ds["name"],
             row_count_used=len(agg),
-            parameters={"predictor_column": predictor, "target_column": target, "max_lag": max_lag},
+            parameters={"predictor_column": predictor, "target_column": target, "max_lag": max_lag, "filters": applied_context["applied_filters"]},
             limitations=["Shared seasonality can induce correlation across lags; validate with controlled MMM."],
             code_reference="backend/analytics/diagnostic.py::run_lag_analysis",
-            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "lag_cross_correlation", "predictor": predictor, "target": target}),
+            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "lag_cross_correlation", "predictor": predictor, "target": target, "filters": applied_context["applied_filters"]}),
         ),
     )
     return persist_analysis_result(res)
@@ -658,9 +786,7 @@ def run_lag_analysis(dataset_id: str, params: dict[str, Any] | None = None) -> A
 
 def run_anomaly_detection(dataset_id: str, params: dict[str, Any] | None = None) -> AnalysisResult:
     params = params or {}
-    ds = get_dataset_detail(dataset_id)
-    df = parquet_store.read_dataframe(ds["parquet_path"])
-    mappings = get_dataset_mappings_dict(dataset_id)
+    ds, df, mappings, applied_context = load_filtered_dataset(dataset_id, params)
     profile = ds["profile"]
     concept_map = resolve_concept_columns(df, mappings)
 
@@ -684,7 +810,6 @@ def run_anomaly_detection(dataset_id: str, params: dict[str, Any] | None = None)
     series_df["robust_z"] = np.round(robust_z, 3)
     series_df["is_anomaly"] = np.abs(robust_z) >= z_thresh
 
-    # Simple rolling mean structural break detection
     win = max(5, min(14, len(vals) // 6))
     breaks: list[dict[str, Any]] = []
     if len(vals) > 2 * win + 2:
@@ -729,10 +854,11 @@ def run_anomaly_detection(dataset_id: str, params: dict[str, Any] | None = None)
     ]
     summary = f"Scanned {len(series_df)} periods of '{target}' using robust MAD z-scores (|z| >= {z_thresh}). Flagged {len(anom_df)} anomaly point(s)"
     if breaks:
-        summary += f" and a major structural shift around {breaks[0]['period']} ({breaks[0]['shift_pct']:+.1f}% level change)."
+        summary += f" and a structural shift around {breaks[0]['period']} ({breaks[0]['shift_pct']:+.1f}% level change)."
     else:
         summary += "."
 
+    applied_context["selected_metric"] = target
     res = AnalysisResult(
         analysis_id=db.new_id("anl"),
         project_id=ds["project_id"],
@@ -746,6 +872,7 @@ def run_anomaly_detection(dataset_id: str, params: dict[str, Any] | None = None)
         charts=[chart],
         tables=[TableData(table_id="anom_table", title="Flagged Anomalies", columns=["period", target, "robust_z", "direction"], rows=anom_rows, total_rows=len(anom_df))],
         evidence_facts={m.metric_id: m for m in hm},
+        applied_context=applied_context,
         business_implications=["Separates genuine regime shifts from isolated one-day spikes or potential tracking outages."],
         recommended_actions=[{"action": "Verify whether flagged drops align with missing dates or tracking outages before adjusting budgets.", "priority": "High"}],
         follow_up_questions=["Run KPI Driver Decomposition on the anomalous period", "Decompose seasonality to check if spikes are seasonal"],
@@ -758,11 +885,11 @@ def run_anomaly_detection(dataset_id: str, params: dict[str, Any] | None = None)
             dataset_id=dataset_id,
             dataset_name=ds["name"],
             row_count_used=len(series_df),
-            parameters={"target_column": target, "z_threshold": z_thresh},
+            parameters={"target_column": target, "z_threshold": z_thresh, "filters": applied_context["applied_filters"]},
             diagnostics={"structural_breaks": breaks},
             limitations=["Statistical anomalies require operational verification to separate demand shifts from ETL errors."],
             code_reference="backend/analytics/diagnostic.py::run_anomaly_detection",
-            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "anomaly_detection", "target": target}),
+            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "anomaly_detection", "target": target, "filters": applied_context["applied_filters"]}),
         ),
     )
     return persist_analysis_result(res)
@@ -770,9 +897,7 @@ def run_anomaly_detection(dataset_id: str, params: dict[str, Any] | None = None)
 
 def run_creative_fatigue(dataset_id: str, params: dict[str, Any] | None = None) -> AnalysisResult:
     params = params or {}
-    ds = get_dataset_detail(dataset_id)
-    df = parquet_store.read_dataframe(ds["parquet_path"])
-    mappings = get_dataset_mappings_dict(dataset_id)
+    ds, df, mappings, applied_context = load_filtered_dataset(dataset_id, params)
     profile = ds["profile"]
     concept_map = resolve_concept_columns(df, mappings)
 
@@ -793,6 +918,7 @@ def run_creative_fatigue(dataset_id: str, params: dict[str, Any] | None = None) 
 
     asset_rows: list[dict[str, Any]] = []
     worst_series: tuple[str, list[str], list[float]] | None = None
+    worst_decay = 1e9
 
     for asset, grp in tmp.groupby(cr_col):
         agg_cols = [c for c in [clicks_col, imps_col, spend_col, rev_col] if c and c in grp.columns]
@@ -801,7 +927,7 @@ def run_creative_fatigue(dataset_id: str, params: dict[str, Any] | None = None) 
             continue
         m["ctr"] = m[clicks_col] / np.maximum(m[imps_col], 1.0)
         x = np.arange(len(m), dtype=float)
-        slope, _, r_val, p_val, _ = stats.linregress(x, m["ctr"].values)
+        _, _, _, p_val, _ = stats.linregress(x, m["ctr"].values)
         early = float(m["ctr"].iloc[:2].mean())
         late = float(m["ctr"].iloc[-2:].mean())
         pct_decay = (late - early) / max(early, 1e-9) * 100.0
@@ -816,7 +942,8 @@ def run_creative_fatigue(dataset_id: str, params: dict[str, Any] | None = None) 
             "total_spend": round(float(m[spend_col].sum()), 2) if spend_col in m.columns else None,
             "status": severity,
         })
-        if worst_series is None or pct_decay < min((r["ctr_change_pct"] for r in asset_rows[:-1]), default=0.0):
+        if pct_decay < worst_decay:
+            worst_decay = pct_decay
             worst_series = (str(asset), m["_ym"].tolist(), [round(v * 100.0, 3) for v in m["ctr"].tolist()])
 
     asset_rows.sort(key=lambda r: r["ctr_change_pct"])
@@ -856,6 +983,7 @@ def run_creative_fatigue(dataset_id: str, params: dict[str, Any] | None = None) 
     if top_f:
         hm.append(VerifiedMetric(metric_id="worst_creative", label="Steepest Decay", value=top_f["ctr_change_pct"], formatted=f"{top_f['creative']} ({top_f['ctr_change_pct']:+.1f}%)", classification=EvidentiaryClass.ESTIMATED))
 
+    applied_context["selected_metric"] = "ctr"
     res = AnalysisResult(
         analysis_id=db.new_id("anl"),
         project_id=ds["project_id"],
@@ -869,6 +997,7 @@ def run_creative_fatigue(dataset_id: str, params: dict[str, Any] | None = None) 
         charts=charts,
         tables=[TableData(table_id="fatigue_table", title="Per-Creative Fatigue Scorecard", columns=list(asset_rows[0].keys()) if asset_rows else [], rows=asset_rows, total_rows=len(asset_rows))],
         evidence_facts={m.metric_id: m for m in hm},
+        applied_context=applied_context,
         business_implications=["Continuing to spend behind worn-out creatives depresses CTR and inflates effective CPA/CPC."],
         recommended_actions=[{"action": f"Rotate or pause '{top_f['creative']}' immediately and reallocate impressions to fresh/stable creatives.", "priority": "High"}] if top_f else [],
         follow_up_questions=["How much did CTR decay contribute to November ROAS drop?", "Check reach and frequency saturation"],
@@ -881,10 +1010,10 @@ def run_creative_fatigue(dataset_id: str, params: dict[str, Any] | None = None) 
             dataset_id=dataset_id,
             dataset_name=ds["name"],
             row_count_used=len(tmp),
-            parameters=params,
+            parameters={"filters": applied_context["applied_filters"]},
             limitations=["CTR slopes can be influenced by audience expansion or seasonal competition."],
             code_reference="backend/analytics/diagnostic.py::run_creative_fatigue",
-            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "creative_fatigue"}),
+            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "creative_fatigue", "filters": applied_context["applied_filters"]}),
         ),
     )
     return persist_analysis_result(res)
@@ -892,9 +1021,7 @@ def run_creative_fatigue(dataset_id: str, params: dict[str, Any] | None = None) 
 
 def run_geographic_opportunity(dataset_id: str, params: dict[str, Any] | None = None) -> AnalysisResult:
     params = params or {}
-    ds = get_dataset_detail(dataset_id)
-    df = parquet_store.read_dataframe(ds["parquet_path"])
-    mappings = get_dataset_mappings_dict(dataset_id)
+    ds, df, mappings, applied_context = load_filtered_dataset(dataset_id, params)
     concept_map = resolve_concept_columns(df, mappings)
 
     geo_col = params.get("geography_column") or concept_map.get("geography")
@@ -944,15 +1071,13 @@ def run_geographic_opportunity(dataset_id: str, params: dict[str, Any] | None = 
 
     headroom = g[g["quadrant"] == "High-Efficiency Headroom"]
     underperf = g[g["quadrant"] == "Underperforming Heavy Spend"]
-    rows = [
-        {k: (round(float(v), 3) if isinstance(v, (int, float, np.number)) else str(v)) for k, v in r.items()}
-        for r in g.to_dict(orient="records")
-    ]
+    rows = [{k: (round(float(v), 3) if isinstance(v, (int, float, np.number)) else str(v)) for k, v in r.items()} for r in g.to_dict(orient="records")]
     hm = [
         VerifiedMetric(metric_id="geo_headroom_count", label="Expansion Headroom Markets", value=len(headroom), formatted=str(len(headroom)), classification=EvidentiaryClass.OBSERVED),
         VerifiedMetric(metric_id="geo_underperf_count", label="Underperforming Heavy Spend", value=len(underperf), formatted=str(len(underperf)), classification=EvidentiaryClass.OBSERVED),
         VerifiedMetric(metric_id="best_market", label="Highest Efficiency Market", value=round(float(g.iloc[0]["roas"]), 2), formatted=f"{g.iloc[0][geo_col]} ({g.iloc[0]['roas']:.2f}x)", classification=EvidentiaryClass.OBSERVED),
     ]
+    applied_context["selected_metric"] = "roas"
     res = AnalysisResult(
         analysis_id=db.new_id("anl"),
         project_id=ds["project_id"],
@@ -966,6 +1091,7 @@ def run_geographic_opportunity(dataset_id: str, params: dict[str, Any] | None = 
         charts=[scatter, bar],
         tables=[TableData(table_id="geo_table", title="Geographic Market Scorecard", columns=list(g.columns), rows=rows, total_rows=len(g))],
         evidence_facts={m.metric_id: m for m in hm},
+        applied_context=applied_context,
         business_implications=["Shifting marginal dollars from underperforming heavy-spend DMAs to high-efficiency headroom DMAs can raise blended return."],
         recommended_actions=[{"action": "Design a Geo-Lift experiment in 3-5 headroom markets to verify incremental scalability.", "priority": "High"}],
         follow_up_questions=["Run Geo-Lift Synthetic Control evaluation", "Join DMA demographic reference table to analyze penetration"],
@@ -978,10 +1104,10 @@ def run_geographic_opportunity(dataset_id: str, params: dict[str, Any] | None = 
             dataset_id=dataset_id,
             dataset_name=ds["name"],
             row_count_used=len(df),
-            parameters={"geography_column": geo_col},
+            parameters={"geography_column": geo_col, "filters": applied_context["applied_filters"]},
             limitations=["Observed market ROAS includes organic brand demand differences across geographies."],
             code_reference="backend/analytics/diagnostic.py::run_geographic_opportunity",
-            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "geographic_opportunity", "geo": geo_col}),
+            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "geographic_opportunity", "geo": geo_col, "filters": applied_context["applied_filters"]}),
         ),
     )
     return persist_analysis_result(res)

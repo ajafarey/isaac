@@ -1,4 +1,5 @@
-"""Isaac FastAPI Backend — versioned /api/v1 endpoints + static React workspace server."""
+"""Isaac FastAPI Backend — versioned /api/v1 endpoints with project isolation,
+permissioned agency enforcement, data preparation, multi-step blueprints, rich reporting, and static React workspace server."""
 from __future__ import annotations
 
 import hashlib
@@ -17,10 +18,23 @@ from adapters.ecosystem import ECOSYSTEM_CATALOG, export_for_common_ground, inge
 from backend.analytics.dispatcher import execute_registered_method
 from backend.analytics.explore_and_discovery import run_auto_explore, run_discovery_engine
 from backend.analytics.optimization import default_scenario_template, evaluate_and_optimize_scenario, list_scenarios, save_scenario
-from backend.blueprints.service import list_blueprints, run_blueprint, save_analysis_as_blueprint, update_blueprint
+from backend.blueprints.service import (
+    compare_blueprint_runs,
+    list_blueprint_runs,
+    list_blueprints,
+    run_blueprint,
+    save_analysis_as_blueprint,
+    save_conversation_as_blueprint,
+    update_blueprint,
+)
 from backend.core.config import settings
 from backend.core.models import BusinessContext, PermissionGrantCreate, ProjectCreate, utc_now_iso
-from backend.core.permissions import permissions
+from backend.core.permissions import (
+    assert_project_access,
+    permissions,
+    verify_analysis_project,
+    verify_conversation_project,
+)
 from backend.ingestion.service import (
     audit_and_execute_join,
     get_dataset_detail,
@@ -28,7 +42,15 @@ from backend.ingestion.service import (
     read_uploaded_file,
     update_dataset_mappings,
 )
-from backend.orchestration.ask_isaac import ask_isaac, get_conversation_messages, list_conversations
+from backend.ingestion.transforms import apply_dataset_transform, get_transform_history, revert_dataset_transform
+from backend.orchestration.ask_isaac import (
+    ask_isaac,
+    get_conversation_context,
+    get_conversation_messages,
+    list_conversations,
+    reset_conversation_context,
+    update_conversation_context,
+)
 from backend.orchestration.llm_provider import llm_client
 from backend.registry_engine import registry
 from backend.reporting.exporter import (
@@ -44,7 +66,7 @@ from backend.storage.parquet_store import parquet_store
 
 
 app = FastAPI(
-    title="Isaac — Analytics & Decision-Support Platform API",
+    title="Isaac — Always On Analytics API",
     version=settings.version,
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
@@ -71,6 +93,11 @@ def _is_request_authenticated(request: Request) -> bool:
     cookie_tok = request.cookies.get("isaac_session", "")
     header_tok = request.headers.get("X-Isaac-Token", "")
     return hmac.compare_digest(cookie_tok, expected) or hmac.compare_digest(header_tok, expected)
+
+
+def _active_project_id(request: Request, explicit_project_id: str | None = None) -> str | None:
+    """Resolve optional project scope from query/body or X-Isaac-Project-Id header for strict isolation."""
+    return explicit_project_id or request.headers.get("X-Isaac-Project-Id") or request.query_params.get("project_id")
 
 
 @app.middleware("http")
@@ -127,6 +154,15 @@ class MappingUpdateReq(BaseModel):
     save_as_org_default: bool = True
 
 
+class TransformReq(BaseModel):
+    operation: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class TransformRevertReq(BaseModel):
+    to_step_index: int | None = None
+
+
 class JoinReq(BaseModel):
     left_dataset_id: str
     right_dataset_id: str
@@ -151,6 +187,7 @@ class RunAnalysisReq(BaseModel):
     dataset_id: str
     method_id: str
     params: dict[str, Any] = Field(default_factory=dict)
+    project_id: str | None = None
 
 
 class DiscoverReq(BaseModel):
@@ -165,9 +202,14 @@ class AskReq(BaseModel):
     conversation_id: str | None = None
 
 
+class ContextUpdateReq(BaseModel):
+    updates: dict[str, Any] = Field(default_factory=dict)
+
+
 class ScenarioTemplateReq(BaseModel):
     dataset_id: str | None = None
     analysis_id: str | None = None
+    project_id: str | None = None
 
 
 class ScenarioSaveReq(BaseModel):
@@ -185,42 +227,56 @@ class BlueprintFromAnalysisReq(BaseModel):
     parameter_overrides: dict[str, Any] = Field(default_factory=dict)
 
 
+class BlueprintFromConversationReq(BaseModel):
+    conversation_id: str
+    name: str
+    description: str = ""
+
+
 class BlueprintUpdateReq(BaseModel):
     name: str | None = None
     description: str | None = None
     default_params: dict[str, Any] | None = None
+    steps: list[dict[str, Any]] | None = None
+    field_remapping: dict[str, str] | None = None
 
 
 class BlueprintRunReq(BaseModel):
     dataset_id: str
     param_overrides: dict[str, Any] = Field(default_factory=dict)
+    field_remapping: dict[str, str] = Field(default_factory=dict)
 
 
 class ReportExportReq(BaseModel):
     analysis_ids: list[str]
-    title: str = "Isaac Analytical Report"
+    title: str = "Isaac — Always On Analytics Report"
     audience: str = "Executive"
     commentary: str = ""
-    brand_name: str = "Isaac Analytics"
+    brand_name: str = "Isaac — Always On Analytics"
+    primary_hex: str = "0F2942"
+    accent_hex: str = "1D4ED8"
+    include_methodology_appendix: bool = True
+    section_commentaries: dict[str, str] = Field(default_factory=dict)
 
 
 class LLMConfigReq(BaseModel):
     provider: str = "gemini"
     model: str = "gemini-2.5-flash"
-    api_key: str | None = None
     ollama_base_url: str = "http://127.0.0.1:11434"
 
 
 # --- Health & Registries ---
 @app.get("/api/v1/health")
 def health() -> dict[str, Any]:
+    cfg = llm_client.get_active_config()
     return {
         "status": "ok",
         "app": settings.app_name,
         "version": settings.version,
         "registries": registry.summary(),
-        "llm_provider": llm_client.get_active_config()["provider"],
-        "llm_ready": llm_client.get_active_config()["has_api_key"],
+        "llm_provider": cfg["provider"],
+        "llm_ready": cfg["has_api_key"],
+        "credential_source": cfg["credential_source"],
     }
 
 
@@ -316,7 +372,7 @@ def load_sample_dataset(project_id: str, sample: str = Query("weekly_media_sales
     )
 
 
-# --- Data Ingestion, Profiling, Mapping, Joining ---
+# --- Data Ingestion, Profiling, Mapping, Joining, Preparation ---
 @app.post("/api/v1/datasets/upload")
 async def upload_dataset(
     project_id: str = Form("proj_default"),
@@ -351,13 +407,16 @@ def list_datasets(project_id: str | None = None) -> list[dict[str, Any]]:
 
 
 @app.get("/api/v1/datasets/{dataset_id}")
-def dataset_detail(dataset_id: str) -> dict[str, Any]:
-    return get_dataset_detail(dataset_id)
+def dataset_detail(dataset_id: str, request: Request) -> dict[str, Any]:
+    ds = get_dataset_detail(dataset_id)
+    assert_project_access(ds["project_id"], _active_project_id(request), f"dataset '{dataset_id}'")
+    return ds
 
 
 @app.get("/api/v1/datasets/{dataset_id}/rows")
 def dataset_rows(
     dataset_id: str,
+    request: Request,
     offset: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     sort_by: str | None = None,
@@ -365,6 +424,7 @@ def dataset_rows(
     search: str | None = None,
 ) -> dict[str, Any]:
     ds = get_dataset_detail(dataset_id)
+    assert_project_access(ds["project_id"], _active_project_id(request), f"dataset '{dataset_id}'")
     rows, total, columns = parquet_store.query_page(
         ds["parquet_path"], offset=offset, limit=limit, sort_by=sort_by, sort_dir=sort_dir, search=search
     )
@@ -372,13 +432,37 @@ def dataset_rows(
 
 
 @app.put("/api/v1/datasets/{dataset_id}/mappings")
-def update_mappings(dataset_id: str, req: MappingUpdateReq) -> dict[str, Any]:
+def update_mappings(dataset_id: str, req: MappingUpdateReq, request: Request) -> dict[str, Any]:
+    ds = get_dataset_detail(dataset_id)
+    assert_project_access(ds["project_id"], _active_project_id(request), f"dataset '{dataset_id}'")
     updated = update_dataset_mappings(dataset_id, req.mappings, save_as_org_default=req.save_as_org_default)
     return {"dataset_id": dataset_id, "mappings": updated}
 
 
+@app.get("/api/v1/datasets/{dataset_id}/transforms")
+def dataset_transform_history(dataset_id: str, request: Request) -> dict[str, Any]:
+    return get_transform_history(dataset_id, active_project_id=_active_project_id(request))
+
+
+@app.post("/api/v1/datasets/{dataset_id}/transforms")
+def dataset_apply_transform(dataset_id: str, req: TransformReq, request: Request) -> dict[str, Any]:
+    return apply_dataset_transform(dataset_id, req.operation, req.params, active_project_id=_active_project_id(request))
+
+
+@app.post("/api/v1/datasets/{dataset_id}/transforms/revert")
+def dataset_revert_transform(dataset_id: str, req: TransformRevertReq, request: Request) -> dict[str, Any]:
+    return revert_dataset_transform(dataset_id, req.to_step_index, active_project_id=_active_project_id(request))
+
+
 @app.post("/api/v1/datasets/join")
-def join_datasets(req: JoinReq) -> dict[str, Any]:
+def join_datasets(req: JoinReq, request: Request) -> dict[str, Any]:
+    active_proj = _active_project_id(request)
+    left_ds = get_dataset_detail(req.left_dataset_id)
+    right_ds = get_dataset_detail(req.right_dataset_id)
+    assert_project_access(left_ds["project_id"], active_proj, f"left dataset '{req.left_dataset_id}'")
+    assert_project_access(right_ds["project_id"], active_proj, f"right dataset '{req.right_dataset_id}'")
+    if left_ds["project_id"] != right_ds["project_id"]:
+        raise HTTPException(status_code=403, detail="Project isolation violation: cannot join datasets from different projects.")
     return audit_and_execute_join(
         left_dataset_id=req.left_dataset_id,
         right_dataset_id=req.right_dataset_id,
@@ -392,8 +476,9 @@ def join_datasets(req: JoinReq) -> dict[str, Any]:
 
 
 @app.delete("/api/v1/datasets/{dataset_id}")
-def delete_dataset(dataset_id: str) -> dict[str, Any]:
+def delete_dataset(dataset_id: str, request: Request) -> dict[str, Any]:
     ds = get_dataset_detail(dataset_id)
+    assert_project_access(ds["project_id"], _active_project_id(request), f"dataset '{dataset_id}'")
     parquet_store.delete_dataset_files(ds["parquet_path"])
     with db.connect() as conn:
         conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
@@ -413,19 +498,24 @@ def add_custom_kpi(req: CustomKPIReq) -> dict[str, Any]:
 
 # --- Mode 1: Explore & Discovery Engine ---
 @app.get("/api/v1/datasets/{dataset_id}/explore")
-def explore_dataset(dataset_id: str) -> dict[str, Any]:
+def explore_dataset(dataset_id: str, request: Request) -> dict[str, Any]:
+    ds = get_dataset_detail(dataset_id)
+    assert_project_access(ds["project_id"], _active_project_id(request), f"dataset '{dataset_id}'")
     return run_auto_explore(dataset_id)
 
 
 @app.post("/api/v1/datasets/{dataset_id}/discover")
-def discover_dataset(dataset_id: str, req: DiscoverReq) -> dict[str, Any]:
+def discover_dataset(dataset_id: str, req: DiscoverReq, request: Request) -> dict[str, Any]:
+    ds = get_dataset_detail(dataset_id)
+    assert_project_access(ds["project_id"], _active_project_id(request), f"dataset '{dataset_id}'")
     return run_discovery_engine(dataset_id=dataset_id, categories=req.categories, autonomous=req.autonomous)
 
 
 # --- Mode 3: Analysis Studio & History ---
 @app.post("/api/v1/analytics/run")
-def run_analysis(req: RunAnalysisReq) -> dict[str, Any]:
-    res = execute_registered_method(dataset_id=req.dataset_id, method_id=req.method_id, params=req.params)
+def run_analysis(req: RunAnalysisReq, request: Request) -> dict[str, Any]:
+    active_proj = _active_project_id(request, req.project_id)
+    res = execute_registered_method(dataset_id=req.dataset_id, method_id=req.method_id, params=req.params, project_id=active_proj)
     return res.model_dump()
 
 
@@ -448,12 +538,13 @@ def list_analyses(project_id: str | None = None, saved_only: bool = False, limit
 
 
 @app.get("/api/v1/analyses/{analysis_id}")
-def get_analysis(analysis_id: str) -> dict[str, Any]:
-    return get_analysis_by_id(analysis_id)
+def get_analysis(analysis_id: str, request: Request) -> dict[str, Any]:
+    return get_analysis_by_id(analysis_id, active_project_id=_active_project_id(request))
 
 
 @app.post("/api/v1/analyses/{analysis_id}/save")
-def save_analysis(analysis_id: str) -> dict[str, Any]:
+def save_analysis(analysis_id: str, request: Request) -> dict[str, Any]:
+    verify_analysis_project(analysis_id, _active_project_id(request))
     with db.connect() as conn:
         row = conn.execute("SELECT id, result_json FROM analyses WHERE id = ?", (analysis_id,)).fetchone()
         if not row:
@@ -464,7 +555,7 @@ def save_analysis(analysis_id: str) -> dict[str, Any]:
     return {"analysis_id": analysis_id, "saved": True}
 
 
-# --- Mode 2: Ask Isaac ---
+# --- Mode 2: Ask Isaac & Conversational Memory ---
 @app.post("/api/v1/ask")
 def ask_endpoint(req: AskReq) -> dict[str, Any]:
     return ask_isaac(project_id=req.project_id, dataset_id=req.dataset_id, question=req.question, conversation_id=req.conversation_id)
@@ -476,16 +567,35 @@ def get_conversations(project_id: str = "proj_default") -> list[dict[str, Any]]:
 
 
 @app.get("/api/v1/conversations/{conversation_id}/messages")
-def conversation_messages(conversation_id: str) -> list[dict[str, Any]]:
-    return get_conversation_messages(conversation_id)
+def conversation_messages(conversation_id: str, request: Request) -> list[dict[str, Any]]:
+    return get_conversation_messages(conversation_id, active_project_id=_active_project_id(request))
+
+
+@app.get("/api/v1/conversations/{conversation_id}/context")
+def conversation_context_get(conversation_id: str, request: Request) -> dict[str, Any]:
+    return get_conversation_context(conversation_id, active_project_id=_active_project_id(request))
+
+
+@app.put("/api/v1/conversations/{conversation_id}/context")
+def conversation_context_update(conversation_id: str, req: ContextUpdateReq, request: Request) -> dict[str, Any]:
+    return update_conversation_context(conversation_id, req.updates, active_project_id=_active_project_id(request))
+
+
+@app.delete("/api/v1/conversations/{conversation_id}/context")
+def conversation_context_reset(conversation_id: str, request: Request) -> dict[str, Any]:
+    return reset_conversation_context(conversation_id, active_project_id=_active_project_id(request))
 
 
 # --- Scenario Lab ---
 @app.post("/api/v1/scenarios/template")
-def scenario_template(req: ScenarioTemplateReq) -> dict[str, Any]:
+def scenario_template(req: ScenarioTemplateReq, request: Request) -> dict[str, Any]:
+    active_proj = _active_project_id(request, req.project_id)
+    if req.dataset_id:
+        ds = get_dataset_detail(req.dataset_id)
+        assert_project_access(ds["project_id"], active_proj, f"dataset '{req.dataset_id}'")
     model_payload = None
     if req.analysis_id:
-        res = get_analysis_by_id(req.analysis_id)
+        res = get_analysis_by_id(req.analysis_id, active_project_id=active_proj)
         model_payload = res.get("transferable_model")
     return default_scenario_template(dataset_id=req.dataset_id, model_payload=model_payload)
 
@@ -499,7 +609,13 @@ def scenario_evaluate(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/v1/scenarios/save")
-def scenario_save(req: ScenarioSaveReq) -> dict[str, Any]:
+def scenario_save(req: ScenarioSaveReq, request: Request) -> dict[str, Any]:
+    active_proj = _active_project_id(request)
+    if active_proj:
+        assert_project_access(req.project_id, active_proj, "scenario")
+    if req.dataset_id:
+        ds = get_dataset_detail(req.dataset_id)
+        assert_project_access(ds["project_id"], req.project_id, f"dataset '{req.dataset_id}'")
     return save_scenario(req.project_id, req.dataset_id, req.name, req.spec, req.result)
 
 
@@ -515,25 +631,73 @@ def get_blueprints(project_id: str | None = None) -> list[dict[str, Any]]:
 
 
 @app.post("/api/v1/blueprints/from-analysis")
-def create_blueprint_from_analysis(req: BlueprintFromAnalysisReq) -> dict[str, Any]:
-    return save_analysis_as_blueprint(req.analysis_id, req.name, req.description, req.parameter_overrides)
+def create_blueprint_from_analysis(req: BlueprintFromAnalysisReq, request: Request) -> dict[str, Any]:
+    return save_analysis_as_blueprint(
+        req.analysis_id,
+        req.name,
+        req.description,
+        req.parameter_overrides,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.post("/api/v1/blueprints/from-conversation")
+def create_blueprint_from_conversation(req: BlueprintFromConversationReq, request: Request) -> dict[str, Any]:
+    return save_conversation_as_blueprint(
+        req.conversation_id,
+        req.name,
+        req.description,
+        project_id=_active_project_id(request),
+    )
 
 
 @app.put("/api/v1/blueprints/{blueprint_id}")
-def edit_blueprint(blueprint_id: str, req: BlueprintUpdateReq) -> dict[str, Any]:
-    return update_blueprint(blueprint_id, req.name, req.description, req.default_params)
+def edit_blueprint(blueprint_id: str, req: BlueprintUpdateReq, request: Request) -> dict[str, Any]:
+    return update_blueprint(
+        blueprint_id,
+        req.name,
+        req.description,
+        req.default_params,
+        req.steps,
+        req.field_remapping,
+        active_project_id=_active_project_id(request),
+    )
 
 
 @app.post("/api/v1/blueprints/{blueprint_id}/run")
-def execute_blueprint(blueprint_id: str, req: BlueprintRunReq) -> dict[str, Any]:
-    res = run_blueprint(blueprint_id, req.dataset_id, req.param_overrides)
+def execute_blueprint(blueprint_id: str, req: BlueprintRunReq, request: Request) -> dict[str, Any]:
+    res = run_blueprint(
+        blueprint_id,
+        req.dataset_id,
+        req.param_overrides,
+        req.field_remapping,
+        active_project_id=_active_project_id(request),
+    )
     return res.model_dump()
+
+
+@app.get("/api/v1/blueprints/{blueprint_id}/runs")
+def blueprint_runs(blueprint_id: str, request: Request) -> list[dict[str, Any]]:
+    return list_blueprint_runs(blueprint_id, active_project_id=_active_project_id(request))
+
+
+@app.get("/api/v1/blueprints/{blueprint_id}/compare")
+def blueprint_compare_runs(blueprint_id: str, run_a: str, run_b: str, request: Request) -> dict[str, Any]:
+    return compare_blueprint_runs(blueprint_id, run_a, run_b, active_project_id=_active_project_id(request))
 
 
 # --- Reports, Exports & Validation Handoff ---
 @app.post("/api/v1/reports/export/xlsx")
-def download_xlsx(req: ReportExportReq) -> Response:
-    data = export_analysis_excel(req.analysis_ids, req.title, req.audience, req.commentary)
+def download_xlsx(req: ReportExportReq, request: Request) -> Response:
+    data = export_analysis_excel(
+        req.analysis_ids,
+        req.title,
+        req.audience,
+        req.commentary,
+        active_project_id=_active_project_id(request),
+        primary_hex=req.primary_hex,
+        section_commentaries=req.section_commentaries,
+    )
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -542,8 +706,19 @@ def download_xlsx(req: ReportExportReq) -> Response:
 
 
 @app.post("/api/v1/reports/export/pptx")
-def download_pptx(req: ReportExportReq) -> Response:
-    data = export_analysis_pptx(req.analysis_ids, req.title, req.audience, req.commentary, req.brand_name)
+def download_pptx(req: ReportExportReq, request: Request) -> Response:
+    data = export_analysis_pptx(
+        req.analysis_ids,
+        req.title,
+        req.audience,
+        req.commentary,
+        req.brand_name,
+        active_project_id=_active_project_id(request),
+        primary_hex=req.primary_hex,
+        accent_hex=req.accent_hex,
+        include_methodology_appendix=req.include_methodology_appendix,
+        section_commentaries=req.section_commentaries,
+    )
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -552,8 +727,8 @@ def download_pptx(req: ReportExportReq) -> Response:
 
 
 @app.get("/api/v1/analyses/{analysis_id}/export/csv")
-def download_csv(analysis_id: str) -> Response:
-    data = export_analysis_csv(analysis_id)
+def download_csv(analysis_id: str, request: Request) -> Response:
+    data = export_analysis_csv(analysis_id, active_project_id=_active_project_id(request))
     return Response(
         content=data,
         media_type="text/csv",
@@ -562,8 +737,8 @@ def download_csv(analysis_id: str) -> Response:
 
 
 @app.get("/api/v1/analyses/{analysis_id}/validation-package")
-def validation_package(analysis_id: str) -> JSONResponse:
-    pkg = build_validation_package(analysis_id)
+def validation_package(analysis_id: str, request: Request) -> JSONResponse:
+    pkg = build_validation_package(analysis_id, active_project_id=_active_project_id(request))
     return JSONResponse(
         content=pkg,
         headers={"Content-Disposition": f'attachment; filename="{analysis_id}_validation.json"'},
@@ -577,13 +752,19 @@ def list_permissions(project_id: str | None = None) -> list[dict[str, Any]]:
 
 
 @app.post("/api/v1/permissions")
-def upsert_permission(payload: PermissionGrantCreate) -> dict[str, Any]:
-    return permissions.upsert_grant(payload)
+def upsert_permission(payload: PermissionGrantCreate, request: Request) -> dict[str, Any]:
+    actor_role = request.headers.get("X-Isaac-Role", "local_admin")
+    return permissions.upsert_grant(
+        payload,
+        authenticated=_is_request_authenticated(request),
+        actor_role=actor_role,
+        active_project_id=_active_project_id(request),
+    )
 
 
 @app.post("/api/v1/permissions/{grant_id}/revoke")
-def revoke_permission(grant_id: str) -> dict[str, Any]:
-    return permissions.revoke_grant(grant_id)
+def revoke_permission(grant_id: str, request: Request) -> dict[str, Any]:
+    return permissions.revoke_grant(grant_id, active_project_id=_active_project_id(request))
 
 
 @app.get("/api/v1/permissions/audit")
@@ -591,7 +772,7 @@ def permission_audit(limit: int = 100) -> list[dict[str, Any]]:
     return permissions.get_audit_log(limit=limit)
 
 
-# --- Settings & LLM Config ---
+# --- Settings & LLM Config (P0 #12: credentials stored exclusively in backend env/secrets, never in SQLite or frontend) ---
 @app.get("/api/v1/settings/llm")
 def get_llm_settings() -> dict[str, Any]:
     cfg = llm_client.get_active_config()
@@ -599,6 +780,7 @@ def get_llm_settings() -> dict[str, Any]:
         "provider": cfg["provider"],
         "model": cfg["model"],
         "has_api_key": cfg["has_api_key"],
+        "credential_source": cfg["credential_source"],
         "ollama_base_url": cfg["ollama_base_url"],
         "allow_raw_rows": cfg["allow_raw_rows"],
     }
@@ -606,11 +788,9 @@ def get_llm_settings() -> dict[str, Any]:
 
 @app.put("/api/v1/settings/llm")
 def update_llm_settings(req: LLMConfigReq) -> dict[str, Any]:
-    existing = db.get_setting("llm_config", {}) or {}
     new_cfg = {
         "provider": req.provider,
         "model": req.model,
-        "api_key": req.api_key if (req.api_key is not None and req.api_key.strip() != "") else existing.get("api_key"),
         "ollama_base_url": req.ollama_base_url,
     }
     db.set_setting("llm_config", new_cfg)
@@ -624,12 +804,15 @@ def list_adapters() -> list[dict[str, Any]]:
 
 
 @app.get("/api/v1/adapters/common-ground/brief/{project_id}/{analysis_id}")
-def common_ground_brief(project_id: str, analysis_id: str) -> dict[str, Any]:
+def common_ground_brief(project_id: str, analysis_id: str, request: Request) -> dict[str, Any]:
+    assert_project_access(project_id, _active_project_id(request), f"project '{project_id}'")
+    verify_analysis_project(analysis_id, project_id)
     return export_for_common_ground(project_id, analysis_id)
 
 
 @app.post("/api/v1/adapters/common-ground/context/{project_id}")
-def common_ground_context_ingest(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def common_ground_context_ingest(project_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    assert_project_access(project_id, _active_project_id(request), f"project '{project_id}'")
     return ingest_common_ground_context(project_id, payload)
 
 

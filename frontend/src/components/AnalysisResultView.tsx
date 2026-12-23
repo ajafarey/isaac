@@ -80,6 +80,34 @@ export const AnalysisResultView: React.FC<AnalysisResultViewProps> = ({
               <span className={`text-[11px] font-medium px-2 py-0.5 rounded border ${badgeCls}`}>
                 {result.classification}
               </span>
+              {result.reasoning_mode && (
+                <span
+                  className={`text-[11px] font-medium px-2 py-0.5 rounded border ${
+                    result.reasoning_mode === "gemini_assisted"
+                      ? "bg-violet-50 text-violet-800 border-violet-200"
+                      : "bg-slate-100 text-slate-700 border-slate-200"
+                  }`}
+                >
+                  {result.reasoning_mode === "gemini_assisted"
+                    ? "Gemini-Assisted"
+                    : result.reasoning_mode === "deterministic_fallback"
+                    ? "Deterministic Engine"
+                    : result.reasoning_mode}
+                </span>
+              )}
+              {result.numerical_verification && (
+                <span
+                  className={`text-[11px] font-medium px-2 py-0.5 rounded border ${
+                    result.numerical_verification.passed
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                      : "bg-amber-50 text-amber-800 border-amber-200"
+                  }`}
+                >
+                  {result.numerical_verification.passed
+                    ? "Numbers Verified"
+                    : "Numeric Fallback Applied"}
+                </span>
+              )}
               {result.status === "partial" && (
                 <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
                   Partial / Fallback
@@ -182,6 +210,59 @@ export const AnalysisResultView: React.FC<AnalysisResultViewProps> = ({
             >
               Cancel
             </button>
+          </div>
+        )}
+
+        {/* Applied Scope, Filters & Period Strip (P0 #2) */}
+        {result.applied_context && Object.keys(result.applied_context).length > 0 && (
+          <div className="mt-3 px-3 py-2 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-700 flex flex-wrap gap-x-4 gap-y-1">
+            {result.applied_context.filter_summary && (
+              <span>
+                <strong className="text-[#0F2942]">Scope:</strong> {result.applied_context.filter_summary}
+              </span>
+            )}
+            {result.applied_context.rows_included !== undefined && (
+              <span className="tabular-nums">
+                <strong className="text-[#0F2942]">Records:</strong>{" "}
+                {Number(result.applied_context.rows_included).toLocaleString()}
+                {result.applied_context.rows_total
+                  ? ` / ${Number(result.applied_context.rows_total).toLocaleString()}`
+                  : ""}
+              </span>
+            )}
+            {result.applied_context.baseline_period && result.applied_context.comparison_period && (
+              <span>
+                <strong className="text-[#0F2942]">Periods:</strong> {result.applied_context.baseline_period} →{" "}
+                {result.applied_context.comparison_period}
+              </span>
+            )}
+            {Array.isArray(result.applied_context.selected_metrics) &&
+              result.applied_context.selected_metrics.length > 0 && (
+                <span>
+                  <strong className="text-[#0F2942]">Metrics:</strong>{" "}
+                  {result.applied_context.selected_metrics.join(", ")}
+                </span>
+              )}
+          </div>
+        )}
+
+        {/* Disclosed Analytical Assumptions (P0 #4) */}
+        {result.assumptions && result.assumptions.length > 0 && (
+          <div className="mt-3 p-3 bg-amber-50/70 border border-amber-200 rounded space-y-1.5">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-900">
+              Disclosed Analytical Assumptions ({result.assumptions.length})
+            </div>
+            <div className="space-y-1">
+              {result.assumptions.map((a: any, i: number) => (
+                <div key={i} className="text-xs text-amber-950 flex flex-wrap items-baseline gap-1.5">
+                  <span className="font-semibold">{a.name}:</span>
+                  <span className="font-mono text-[11px] bg-white/80 px-1.5 py-0.5 rounded border border-amber-200">
+                    {typeof a.value === "object" ? JSON.stringify(a.value) : String(a.value)}
+                  </span>
+                  <span className="text-amber-800">({a.source}) — {a.rationale}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

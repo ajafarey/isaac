@@ -21,8 +21,15 @@ export const DataPage: React.FC<DataPageProps> = ({
   onRefresh,
   onNavigate,
 }) => {
-  const [subTab, setSubTab] = useState<"preview" | "profile" | "mappings" | "join">("preview");
+  const [subTab, setSubTab] = useState<"preview" | "profile" | "mappings" | "prepare" | "join">("preview");
   const [detail, setDetail] = useState<any>(null);
+  const [transformHist, setTransformHist] = useState<any[]>([]);
+  const [trOp, setTrOp] = useState<string>("remove_duplicates");
+  const [trCol, setTrCol] = useState<string>("");
+  const [trParam1, setTrParam1] = useState<string>("");
+  const [trParam2, setTrParam2] = useState<string>("");
+  const [trMsg, setTrMsg] = useState<string | null>(null);
+  const [trErr, setTrErr] = useState<string | null>(null);
   const [rowsPage, setRowsPage] = useState<any>(null);
   const [offset, setOffset] = useState(0);
   const [sortBy, setSortBy] = useState<string>("");
@@ -52,7 +59,11 @@ export const DataPage: React.FC<DataPageProps> = ({
       setDetail(d);
       setMappingEdits(d.mappings || []);
       setOffset(0);
-      if (d.profile?.columns?.length) setLeftKey(d.profile.columns[0].name);
+      if (d.profile?.columns?.length) {
+        setLeftKey(d.profile.columns[0].name);
+        setTrCol(d.profile.columns[0].name);
+      }
+      setTransformHist(d.lineage?.transform_history || []);
     });
   }, [activeDatasetId]);
 
@@ -202,6 +213,7 @@ export const DataPage: React.FC<DataPageProps> = ({
                     { id: "preview", label: "Data Preview" },
                     { id: "profile", label: `Quality Profile (${detail.profile?.quality_warnings?.length || 0})` },
                     { id: "mappings", label: "Semantic Mapping" },
+                    { id: "prepare", label: `Prepare (${transformHist.length})` },
                     { id: "join", label: "Audited Join Builder" },
                   ].map((t) => (
                     <button
@@ -435,7 +447,240 @@ export const DataPage: React.FC<DataPageProps> = ({
                 </div>
               )}
 
-              {/* Subtab 4: §6.4 Audited Join Builder */}
+              {/* Subtab 4: P1 #18 Non-Destructive Data Preparation */}
+              {subTab === "prepare" && (
+                <div className="p-4 space-y-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-slate-600">
+                      Apply reversible transformations without altering the original uploaded dataset.
+                    </p>
+                    {transformHist.length > 0 && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!activeDatasetId) return;
+                            setTrErr(null);
+                            try {
+                              const r = await api.revertTransform(activeDatasetId);
+                              setDetail(r.dataset);
+                              setTransformHist(r.transform_history);
+                              setTrMsg("Reverted last transformation step.");
+                              await onRefresh();
+                            } catch (e: any) {
+                              setTrErr(e.message);
+                            }
+                          }}
+                          className="px-2.5 py-1 border border-slate-300 rounded bg-white text-slate-700 hover:bg-slate-50"
+                        >
+                          Undo Last Step
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!activeDatasetId) return;
+                            setTrErr(null);
+                            try {
+                              const r = await api.revertTransform(activeDatasetId, 0);
+                              setDetail(r.dataset);
+                              setTransformHist(r.transform_history);
+                              setTrMsg("Restored original uploaded dataset.");
+                              await onRefresh();
+                            } catch (e: any) {
+                              setTrErr(e.message);
+                            }
+                          }}
+                          className="px-2.5 py-1 border border-amber-300 rounded bg-amber-50 text-amber-900 hover:bg-amber-100"
+                        >
+                          Restore Original Upload
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50 p-3 rounded border border-slate-200 items-end">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Operation</label>
+                      <select
+                        value={trOp}
+                        onChange={(e) => {
+                          setTrOp(e.target.value);
+                          setTrParam1("");
+                          setTrParam2("");
+                        }}
+                        className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="remove_duplicates">Remove Duplicates</option>
+                        <option value="handle_missing">Handle Missing Values</option>
+                        <option value="cast_type">Correct Data Type</option>
+                        <option value="rename_column">Rename Field</option>
+                        <option value="calculated_column">Create Calculated Column</option>
+                        <option value="filter_rows">Filter Records</option>
+                        <option value="cap_outliers">Cap Outliers (IQR / Pct)</option>
+                        <option value="aggregate">Aggregate by Column</option>
+                      </select>
+                    </div>
+
+                    {trOp !== "remove_duplicates" && trOp !== "calculated_column" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">Target Column</label>
+                        <select value={trCol} onChange={(e) => setTrCol(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                          {detail.profile.columns.map((c: any) => (
+                            <option key={c.name} value={c.name}>{c.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {trOp === "handle_missing" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">Strategy</label>
+                        <select value={trParam1 || "median"} onChange={(e) => setTrParam1(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                          <option value="median">Fill Median</option>
+                          <option value="mean">Fill Mean</option>
+                          <option value="zero">Fill Zero</option>
+                          <option value="mode">Fill Mode</option>
+                          <option value="drop">Drop Missing Rows</option>
+                        </select>
+                      </div>
+                    )}
+
+                    {trOp === "cast_type" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">Target Type</label>
+                        <select value={trParam1 || "numeric"} onChange={(e) => setTrParam1(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                          <option value="numeric">Numeric (Float)</option>
+                          <option value="integer">Integer</option>
+                          <option value="date">Date (YYYY-MM-DD)</option>
+                          <option value="string">String / Text</option>
+                        </select>
+                      </div>
+                    )}
+
+                    {trOp === "rename_column" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">New Column Name</label>
+                        <input value={trParam1} onChange={(e) => setTrParam1(e.target.value)} placeholder="e.g. media_spend" className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white" />
+                      </div>
+                    )}
+
+                    {trOp === "calculated_column" && (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">New Column Name</label>
+                          <input value={trParam1} onChange={(e) => setTrParam1(e.target.value)} placeholder="e.g. gross_profit" className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white" />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">Formula (AST-safe)</label>
+                          <input value={trParam2} onChange={(e) => setTrParam2(e.target.value)} placeholder="e.g. revenue - spend" className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white font-mono" />
+                        </div>
+                      </>
+                    )}
+
+                    {trOp === "filter_rows" && (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">Operator</label>
+                          <select value={trParam1 || "eq"} onChange={(e) => setTrParam1(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                            <option value="eq">Equals</option>
+                            <option value="neq">Not Equals</option>
+                            <option value="contains">Contains</option>
+                            <option value="gt">Greater Than (&gt;)</option>
+                            <option value="lt">Less Than (&lt;)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">Value</label>
+                          <input value={trParam2} onChange={(e) => setTrParam2(e.target.value)} placeholder="Filter value..." className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white" />
+                        </div>
+                      </>
+                    )}
+
+                    {trOp === "cap_outliers" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">Method</label>
+                        <select value={trParam1 || "iqr"} onChange={(e) => setTrParam1(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                          <option value="iqr">3× IQR Fence</option>
+                          <option value="percentile">1st–99th Percentile</option>
+                        </select>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!activeDatasetId) return;
+                        setTrErr(null);
+                        setTrMsg(null);
+                        const params: Record<string, any> = {};
+                        if (trOp === "handle_missing") {
+                          params.column = trCol;
+                          params.strategy = trParam1 || "median";
+                        } else if (trOp === "cast_type") {
+                          params.column = trCol;
+                          params.target_type = trParam1 || "numeric";
+                        } else if (trOp === "rename_column") {
+                          params.old_name = trCol;
+                          params.new_name = trParam1;
+                        } else if (trOp === "calculated_column") {
+                          params.new_column = trParam1;
+                          params.expression = trParam2;
+                        } else if (trOp === "filter_rows") {
+                          params.column = trCol;
+                          params.op = trParam1 || "eq";
+                          params.value = trParam2;
+                        } else if (trOp === "cap_outliers") {
+                          params.column = trCol;
+                          params.method = trParam1 || "iqr";
+                        } else if (trOp === "aggregate") {
+                          params.group_by = [trCol];
+                        }
+                        try {
+                          const r = await api.applyTransform(activeDatasetId, trOp, params);
+                          setDetail(r.dataset);
+                          setMappingEdits(r.dataset.mappings || []);
+                          setTransformHist(r.transform_history);
+                          setTrMsg(r.step_applied.summary);
+                          await onRefresh();
+                        } catch (e: any) {
+                          setTrErr(e.message);
+                        }
+                      }}
+                      className="px-3 py-1.5 bg-[#1D4ED8] text-white font-medium rounded hover:bg-blue-800"
+                    >
+                      Apply Transform
+                    </button>
+                  </div>
+
+                  {trMsg && <div className="text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded">{trMsg}</div>}
+                  {trErr && <div className="text-rose-800 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded">{trErr}</div>}
+
+                  <div className="border border-slate-200 rounded overflow-hidden">
+                    <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
+                      Transformation History ({transformHist.length} step{transformHist.length === 1 ? "" : "s"})
+                    </div>
+                    {transformHist.length === 0 ? (
+                      <div className="p-4 text-slate-400 text-center">No transformations applied yet. Original uploaded dataset is intact.</div>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {transformHist.map((st: any) => (
+                          <div key={st.step_index} className="px-3 py-2 flex items-center justify-between gap-2">
+                            <div>
+                              <span className="font-semibold text-[#0F2942]">#{st.step_index} {st.operation}:</span>{" "}
+                              <span className="text-slate-700">{st.summary}</span>
+                            </div>
+                            <span className="text-[10px] text-slate-400 tabular-nums">
+                              {st.rows_before} → {st.rows_after} rows
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Subtab 5: §6.4 Audited Join Builder */}
               {subTab === "join" && (
                 <div className="p-4 space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs bg-slate-50 p-3 rounded border border-slate-200">

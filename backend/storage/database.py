@@ -105,9 +105,22 @@ CREATE TABLE IF NOT EXISTS conversations (
     project_id TEXT NOT NULL,
     dataset_id TEXT NOT NULL,
     title TEXT NOT NULL,
+    session_context_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS blueprint_runs (
+    id TEXT PRIMARY KEY,
+    blueprint_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    analysis_id TEXT NOT NULL,
+    params_json TEXT NOT NULL DEFAULT '{}',
+    metrics_summary_json TEXT NOT NULL DEFAULT '{}',
+    summary_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS conversation_messages (
@@ -229,6 +242,15 @@ class MetadataDB:
             else:
                 conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(SCHEMA_SQL)
+            # Safe schema migration for existing SQLite databases
+            cols = [r["name"] for r in conn.execute("PRAGMA table_info(conversations)").fetchall()]
+            if "session_context_json" not in cols:
+                conn.execute("ALTER TABLE conversations ADD COLUMN session_context_json TEXT NOT NULL DEFAULT '{}'")
+            bp_cols = [r["name"] for r in conn.execute("PRAGMA table_info(blueprint_runs)").fetchall()]
+            if "params_json" not in bp_cols:
+                conn.execute("ALTER TABLE blueprint_runs ADD COLUMN params_json TEXT NOT NULL DEFAULT '{}'")
+            if "metrics_summary_json" not in bp_cols:
+                conn.execute("ALTER TABLE blueprint_runs ADD COLUMN metrics_summary_json TEXT NOT NULL DEFAULT '{}'")
 
     def _seed_defaults(self) -> None:
         now = utc_now_iso()

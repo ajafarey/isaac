@@ -1,4 +1,5 @@
-"""Shared analytical utilities, ECharts theme builders, provenance hashing, and AnalysisResult persistence."""
+"""Shared analytical utilities, centralized filtered dataset loader, target leakage guard,
+ECharts theme builders, provenance hashing, and AnalysisResult persistence."""
 from __future__ import annotations
 
 import hashlib
@@ -8,6 +9,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from backend.core.filtering import apply_analytical_filters, parse_filters_from_params
 from backend.core.models import (
     AnalysisResult,
     ChartSpec,
@@ -19,19 +21,105 @@ from backend.core.models import (
     VerifiedMetric,
     utc_now_iso,
 )
+from backend.ingestion.service import get_dataset_detail, get_dataset_mappings_dict
 from backend.storage.database import db
+from backend.storage.parquet_store import parquet_store
 
 
-# Restrained navy / analytical blue / slate palette per Isaac design system
 PALETTE = [
     "#0F2942",  # Deep Navy
     "#1D4ED8",  # Analytical Blue
     "#0284C7",  # Slate Cyan
     "#475569",  # Cool Slate
     "#0D9488",  # Teal Accent
-    "#B45309",  # Muted Amber (warning/highlight)
-    "#BE123C",  # Restrained Crimson (negative delta)
+    "#B45309",  # Muted Amber
+    "#BE123C",  # Restrained Crimson
 ]
+
+
+# Known target-derived algebraic leakage relationships (P0 #10)
+DERIVED_FROM_TARGET = {
+    "revenue": {"roas", "mer", "aov", "revenue_per_visitor", "revenue_per_send", "profit", "gross_profit", "contribution_margin", "net_sales", "sales"},
+    "conversions": {"cpa", "cvr", "aov", "orders", "purchases"},
+    "clicks": {"ctr", "cpc", "cvr"},
+    "spend": {"roas", "mer", "cpa", "cpc", "cpm", "cac", "cost_per_reach", "budget_utilization"},
+}
+
+
+def detect_target_leakage(
+    df: pd.DataFrame,
+    target: str,
+    candidate_features: list[str],
+    mappings: dict[str, str],
+) -> tuple[list[str], list[str]]:
+    """Filter out features that leak the target algebraically or via near-perfect deterministic identity (|r| >= 0.998)."""
+    target_concept = mappings.get(target, target.lower())
+    blocked_names = DERIVED_FROM_TARGET.get(target_concept, set()) | DERIVED_FROM_TARGET.get(target.lower(), set())
+
+    clean_features: list[str] = []
+    excluded_warnings: list[str] = []
+    y_s = pd.to_numeric(df[target], errors="coerce")
+
+    for f in candidate_features:
+        if f == target or f not in df.columns:
+            continue
+        f_concept = mappings.get(f, f.lower())
+        if f.lower() in blocked_names or f_concept in blocked_names:
+            excluded_warnings.append(f"Excluded '{f}' to prevent target leakage (algebraically derived from '{target}').")
+            continue
+        x_s = pd.to_numeric(df[f], errors="coerce")
+        valid = pd.DataFrame({"x": x_s, "y": y_s}).dropna()
+        if len(valid) >= 15 and valid["x"].std() > 1e-12 and valid["y"].std() > 1e-12:
+            r = abs(float(valid["x"].corr(valid["y"])))
+            if r >= 0.9985:
+                excluded_warnings.append(f"Excluded '{f}' to prevent deterministic target leakage (|r|={r:.4f} with '{target}').")
+                continue
+        clean_features.append(f)
+
+    # Never leave 0 features if the user explicitly passed a single feature
+    if not clean_features and candidate_features:
+        return [f for f in candidate_features if f != target and f in df.columns], excluded_warnings
+    return clean_features, excluded_warnings
+
+
+def load_filtered_dataset(
+    dataset_id: str,
+    params: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], pd.DataFrame, dict[str, str], dict[str, Any]]:
+    """Load dataset, mappings, and apply centralized analytical filters BEFORE execution (P0 #2)."""
+    params = params or {}
+    ds = get_dataset_detail(dataset_id)
+    df_raw = parquet_store.read_dataframe(ds["parquet_path"])
+    mappings = get_dataset_mappings_dict(dataset_id)
+    filter_spec = parse_filters_from_params(params)
+    date_col = params.get("date_column") or ds["profile"].get("date_column")
+    df_filtered, filter_summary = apply_analytical_filters(df_raw, mappings, filter_spec, date_column=date_col)
+    applied_list = filter_summary["applied_filters"]
+    if applied_list:
+        summary_parts = []
+        for f in applied_list:
+            if f.get("type") == "date_range":
+                summary_parts.append(f"{f['field']} [{f.get('start') or '*'}..{f.get('end') or '*'}]")
+            else:
+                summary_parts.append(f"{f.get('field')} {f.get('operator', 'in')} {f.get('values')}")
+        filter_summary_text = "; ".join(summary_parts)
+    else:
+        filter_summary_text = "All dataset rows (unfiltered)"
+
+    applied_context = {
+        "interpreted_question": params.get("question", ""),
+        "dataset_id": dataset_id,
+        "dataset_name": ds["name"],
+        "rows_before_filters": filter_summary["rows_before"],
+        "rows_total": filter_summary["rows_before"],
+        "rows_included": filter_summary["rows_after"],
+        "rows_excluded": filter_summary["rows_excluded"],
+        "applied_filters": applied_list,
+        "filters_applied": applied_list,
+        "filter_summary": filter_summary_text,
+        "filter_warnings": filter_summary["filter_warnings"],
+    }
+    return ds, df_filtered, mappings, applied_context
 
 
 def compute_provenance_hash(payload: dict[str, Any]) -> str:

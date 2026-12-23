@@ -128,6 +128,11 @@ class AnalysisResult(BaseModel):
 
     # Layer 5 — Methodology & quality control
     methodology: MethodologyLayer
+    assumptions: list[dict[str, Any]] = Field(default_factory=list)
+    applied_context: dict[str, Any] = Field(default_factory=dict)
+    reasoning_mode: str = "deterministic_engine"  # gemini_assisted | deterministic_fallback | deterministic_engine
+    llm_transmission_manifest: dict[str, Any] | None = None
+    numerical_verification: dict[str, Any] | None = None
     warnings: list[str] = Field(default_factory=list)
     degraded_components: list[str] = Field(default_factory=list)
 

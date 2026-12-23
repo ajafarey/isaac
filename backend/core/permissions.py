@@ -1,4 +1,4 @@
-"""Backend-enforced Permissioned Agency engine (Levels L0-L5) with full audit logging."""
+"""Backend-enforced Permissioned Agency engine (Levels L0-L5) & Project Isolation guards with full audit logging."""
 from __future__ import annotations
 
 import json
@@ -19,6 +19,54 @@ AGENCY_DESCRIPTIONS = {
     AgencyLevel.L4: "Independently initiate intervention recommendations",
     AgencyLevel.L5: "Execute authorized external actions",
 }
+
+PRIVILEGED_ROLES = {"admin", "director", "owner", "vp", "executive", "local_admin", "privileged"}
+DISALLOWED_AUTHORIZERS = {"", "anonymous", "guest", "unauthenticated", "auto", "system_auto", "none", "null"}
+
+
+def assert_project_access(
+    resource_project_id: str | None,
+    active_project_id: str | None,
+    resource_label: str = "resource",
+) -> None:
+    """Enforce strict project isolation when a caller operates within a scoped project."""
+    if not active_project_id:
+        return
+    if resource_project_id is None:
+        return
+    if str(resource_project_id) != str(active_project_id):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Project isolation violation: {resource_label} belongs to project '{resource_project_id}', not active project '{active_project_id}'.",
+        )
+
+
+def verify_analysis_project(analysis_id: str, active_project_id: str | None) -> str:
+    with db.connect() as conn:
+        row = conn.execute("SELECT project_id FROM analyses WHERE id = ?", (analysis_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Analysis '{analysis_id}' not found.")
+    assert_project_access(row["project_id"], active_project_id, f"analysis '{analysis_id}'")
+    return row["project_id"]
+
+
+def verify_conversation_project(conversation_id: str, active_project_id: str | None) -> str:
+    with db.connect() as conn:
+        row = conn.execute("SELECT project_id FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Conversation '{conversation_id}' not found.")
+    assert_project_access(row["project_id"], active_project_id, f"conversation '{conversation_id}'")
+    return row["project_id"]
+
+
+def verify_blueprint_project(blueprint_id: str, active_project_id: str | None) -> str | None:
+    with db.connect() as conn:
+        row = conn.execute("SELECT project_id, is_system FROM blueprints WHERE id = ?", (blueprint_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Blueprint '{blueprint_id}' not found.")
+    if not row["is_system"]:
+        assert_project_access(row["project_id"], active_project_id, f"blueprint '{blueprint_id}'")
+    return row["project_id"]
 
 
 class PermissionService:
@@ -48,30 +96,49 @@ class PermissionService:
                 ).fetchall()
             return [dict(r) for r in rows]
 
-    def upsert_grant(self, payload: PermissionGrantCreate) -> dict[str, Any]:
+    def upsert_grant(
+        self,
+        payload: PermissionGrantCreate,
+        authenticated: bool = True,
+        actor_role: str = "local_admin",
+        active_project_id: str | None = None,
+    ) -> dict[str, Any]:
         now = utc_now_iso()
-        # Elevated levels (L2-L5) require authorizing party and scope when enabling
+        if active_project_id and payload.project_id:
+            assert_project_access(payload.project_id, active_project_id, "permission grant")
+
+        # Elevated levels (L2-L5) require authenticated authorization from a privileged role + explicit authorizing party and scope
         if payload.enabled and payload.agency_level in (
             AgencyLevel.L2,
             AgencyLevel.L3,
             AgencyLevel.L4,
             AgencyLevel.L5,
         ):
-            if not payload.authorizing_party.strip():
+            if not authenticated:
+                raise HTTPException(
+                    status_code=401,
+                    detail=f"Enabling elevated agency {payload.agency_level.value} requires an authenticated session.",
+                )
+            if (actor_role or "").strip().lower() not in PRIVILEGED_ROLES:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Role '{actor_role}' is not authorized to grant elevated agency {payload.agency_level.value}. Requires a privileged role ({', '.join(sorted(PRIVILEGED_ROLES))}).",
+                )
+            auth_party = (payload.authorizing_party or "").strip()
+            if auth_party.lower() in DISALLOWED_AUTHORIZERS:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Enabling {payload.agency_level.value} requires an explicit authorizing_party.",
+                    detail=f"Enabling {payload.agency_level.value} requires a named, authenticated authorizing_party.",
                 )
             if not payload.scope_description.strip():
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Enabling {payload.agency_level.value} requires a scope_description.",
+                    detail=f"Enabling {payload.agency_level.value} requires an explicit scope_description.",
                 )
 
         grant_id = db.new_id("perm")
         approval_date = payload.approval_date or (now if payload.enabled else None)
         with db.connect() as conn:
-            # Update matching scope if present
             existing = conn.execute(
                 """
                 SELECT id FROM permission_grants
@@ -155,19 +222,26 @@ class PermissionService:
                     payload.agency_level.value,
                     payload.capability,
                     1 if payload.enabled else 0,
-                    json.dumps(payload.model_dump()),
+                    json.dumps({**payload.model_dump(), "actor_role": actor_role}),
                     now,
                 ),
             )
             row = conn.execute("SELECT * FROM permission_grants WHERE id = ?", (grant_id,)).fetchone()
             return dict(row)
 
-    def revoke_grant(self, grant_id: str, actor: str = "local_user") -> dict[str, Any]:
+    def revoke_grant(
+        self,
+        grant_id: str,
+        actor: str = "local_user",
+        active_project_id: str | None = None,
+    ) -> dict[str, Any]:
         now = utc_now_iso()
         with db.connect() as conn:
             row = conn.execute("SELECT * FROM permission_grants WHERE id = ?", (grant_id,)).fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="Permission grant not found.")
+            if active_project_id and row["project_id"]:
+                assert_project_access(row["project_id"], active_project_id, f"permission grant '{grant_id}'")
             conn.execute(
                 "UPDATE permission_grants SET enabled = 0, revoked_at = ?, updated_at = ? WHERE id = ?",
                 (now, now, grant_id),
