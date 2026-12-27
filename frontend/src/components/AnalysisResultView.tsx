@@ -164,11 +164,32 @@ export const AnalysisResultView: React.FC<AnalysisResultViewProps> = ({
             <button
               type="button"
               onClick={() => api.exportValidationPackage(result.analysis_id)}
-              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-slate-700 rounded border border-slate-200 hover:bg-slate-50"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-700 rounded border border-slate-200 hover:bg-slate-50"
               title="Export Newton-compatible Validation Package"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-[#0F2942]" /> Validate JSON
             </button>
+            {result.dataset_id &&
+              ["audience_clustering", "pca_factor_analysis", "lookalike_classification"].includes(meth.method_id) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => api.syntheticUsaExportJson(result.dataset_id, result.analysis_id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-indigo-800 bg-indigo-50 rounded border border-indigo-200 hover:bg-indigo-100"
+                    title="Export Audience Bridge JSON (Clustering / PCA / Lookalike profile + SyntheticUSA v1.0.0 spine)"
+                  >
+                    <Download className="w-3.5 h-3.5" /> SyntheticUSA JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => api.syntheticUsaExportCsv(result.dataset_id)}
+                    className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-indigo-700 bg-white rounded border border-indigo-200 hover:bg-indigo-50"
+                    title="Export Harmonized 1PD CSV for SyntheticUSA POST /api/score"
+                  >
+                    <Download className="w-3.5 h-3.5" /> 1PD CSV
+                  </button>
+                </>
+              )}
           </div>
         </div>
 

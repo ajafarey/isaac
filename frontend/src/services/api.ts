@@ -113,6 +113,26 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
+  engineerSuggest: (body: { dataset_ids: string[]; base_dataset_id?: string | null; goal_hint?: string }) =>
+    request<any>("/api/v1/engineer/suggest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  engineerExecute: (body: { spec: any; materialize?: boolean; output_name?: string; save_recipe?: boolean; recipe_name?: string }) =>
+    request<any>("/api/v1/engineer/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  listJoinRecipes: (projectId?: string) =>
+    request<any[]>(`/api/v1/engineer/recipes${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  runJoinRecipe: (recipeId: string, body: any = {}) =>
+    request<any>(`/api/v1/engineer/recipes/${recipeId}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   deleteDataset: (datasetId: string) =>
     request<any>(`/api/v1/datasets/${datasetId}`, { method: "DELETE" }),
 
@@ -271,4 +291,31 @@ export const api = {
       body: JSON.stringify(body),
     }),
   listAdapters: () => request<any[]>("/api/v1/adapters"),
+  syntheticUsaExportJson: (datasetId: string, analysisId?: string) =>
+    downloadBlob(
+      `/api/v1/adapters/synthetic-usa/export/${datasetId}${analysisId ? `?analysis_id=${encodeURIComponent(analysisId)}` : ""}`,
+      `synthetic_usa_bridge_${datasetId}.json`
+    ),
+  syntheticUsaExportCsv: (datasetId: string) =>
+    downloadBlob(`/api/v1/adapters/synthetic-usa/export/${datasetId}/csv`, `synthetic_usa_1pd_${datasetId}.csv`),
+  syntheticUsaPush: (body: { dataset_id: string; analysis_id?: string; target_url?: string }) =>
+    request<any>("/api/v1/adapters/synthetic-usa/push", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  syntheticUsaIngest: (projectId: string, body: { source_url?: string; payload?: any; materialize_dataset?: boolean }) =>
+    request<any>(`/api/v1/adapters/synthetic-usa/ingest/${projectId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  syntheticUsaUpload: async (projectId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("materialize_dataset", "true");
+    return request<any>(`/api/v1/adapters/synthetic-usa/upload/${projectId}`, { method: "POST", body: fd });
+  },
+  syntheticUsaDenominators: (projectId: string) =>
+    request<any>(`/api/v1/adapters/synthetic-usa/denominators/${projectId}`),
 };

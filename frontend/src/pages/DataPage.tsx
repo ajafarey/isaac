@@ -21,8 +21,17 @@ export const DataPage: React.FC<DataPageProps> = ({
   onRefresh,
   onNavigate,
 }) => {
-  const [subTab, setSubTab] = useState<"preview" | "profile" | "mappings" | "prepare" | "join">("preview");
+  const [subTab, setSubTab] = useState<"preview" | "profile" | "mappings" | "prepare" | "engineer" | "join">("preview");
   const [detail, setDetail] = useState<any>(null);
+  // Engineer multi-dataset pipeline state (Priority 1)
+  const [engSelectedIds, setEngSelectedIds] = useState<string[]>([]);
+  const [engGoal, setEngGoal] = useState<string>("");
+  const [engSpec, setEngSpec] = useState<any>(null);
+  const [engAudit, setEngAudit] = useState<any>(null);
+  const [engOutputName, setEngOutputName] = useState<string>("");
+  const [engBusy, setEngBusy] = useState<boolean>(false);
+  const [engErr, setEngErr] = useState<string | null>(null);
+  const [engRecipes, setEngRecipes] = useState<any[]>([]);
   const [transformHist, setTransformHist] = useState<any[]>([]);
   const [trOp, setTrOp] = useState<string>("remove_duplicates");
   const [trCol, setTrCol] = useState<string>("");
@@ -65,7 +74,8 @@ export const DataPage: React.FC<DataPageProps> = ({
       }
       setTransformHist(d.lineage?.transform_history || []);
     });
-  }, [activeDatasetId]);
+    api.listJoinRecipes(projectId).then(setEngRecipes).catch(() => {});
+  }, [activeDatasetId, projectId]);
 
   useEffect(() => {
     if (!activeDatasetId || subTab !== "preview") return;
@@ -214,7 +224,8 @@ export const DataPage: React.FC<DataPageProps> = ({
                     { id: "profile", label: `Quality Profile (${detail.profile?.quality_warnings?.length || 0})` },
                     { id: "mappings", label: "Semantic Mapping" },
                     { id: "prepare", label: `Prepare (${transformHist.length})` },
-                    { id: "join", label: "Audited Join Builder" },
+                    { id: "engineer", label: "Engineer (Multi-Join)" },
+                    { id: "join", label: "Quick 2-Table Join" },
                   ].map((t) => (
                     <button
                       key={t.id}
@@ -680,7 +691,364 @@ export const DataPage: React.FC<DataPageProps> = ({
                 </div>
               )}
 
-              {/* Subtab 5: §6.4 Audited Join Builder */}
+              {/* Subtab 5: Priority 1 — Engineer Multi-Dataset Unification & Joining */}
+              {subTab === "engineer" && (
+                <div className="p-4 space-y-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-[#0F2942] text-sm">Engineer — Multi-Dataset Unification Pipeline</div>
+                      <p className="text-slate-600">
+                        Select 2–6 disparate datasets (paid media, owned Email/SMS, CRM/POS, demographics). Isaac auto-detects composite keys, date/geo grain mismatches, normalization, and pre-aggregation to prevent metric inflation.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Step A: Pick datasets to unify */}
+                  <div className="bg-slate-50 border border-slate-200 rounded p-3 space-y-3">
+                    <div className="text-[11px] font-semibold uppercase text-slate-500">1. Select Datasets to Unify (Base: {detail.name})</div>
+                    <div className="flex flex-wrap gap-2">
+                      {datasets.map((d) => {
+                        const isBase = d.id === activeDatasetId;
+                        const checked = isBase || engSelectedIds.includes(d.id);
+                        return (
+                          <label
+                            key={d.id}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border cursor-pointer ${
+                              checked ? "bg-blue-50 border-blue-400 text-[#0F2942] font-medium" : "bg-white border-slate-200 text-slate-700"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={isBase}
+                              checked={checked}
+                              onChange={() => {
+                                setEngSelectedIds((prev) =>
+                                  prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id]
+                                );
+                              }}
+                            />
+                            <span>{d.name}</span>
+                            {isBase && <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#0F2942] text-white">Base</span>}
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        value={engGoal}
+                        onChange={(e) => setEngGoal(e.target.value)}
+                        placeholder="Optional goal hint (e.g. 'Align paid media and email to weekly DMA sales')..."
+                        className="flex-1 min-w-[240px] px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={engBusy || engSelectedIds.filter((x) => x !== activeDatasetId).length === 0}
+                        onClick={async () => {
+                          if (!activeDatasetId) return;
+                          setEngBusy(true);
+                          setEngErr(null);
+                          setEngAudit(null);
+                          try {
+                            const ids = [activeDatasetId, ...engSelectedIds.filter((x) => x !== activeDatasetId)];
+                            const plan = await api.engineerSuggest({
+                              dataset_ids: ids,
+                              base_dataset_id: activeDatasetId,
+                              goal_hint: engGoal || undefined,
+                            });
+                            setEngSpec(plan);
+                            setEngOutputName(`Unified: ${detail.name} (+${plan.steps.length})`);
+                          } catch (e: any) {
+                            setEngErr(e.message);
+                          } finally {
+                            setEngBusy(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 bg-[#1D4ED8] text-white font-medium rounded hover:bg-blue-800 disabled:opacity-50"
+                      >
+                        {engBusy ? "Discovering Keys..." : "AI Auto-Match Keys & Grain"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {engErr && <div className="text-rose-800 bg-rose-50 border border-rose-200 p-2.5 rounded">{engErr}</div>}
+
+                  {/* Step B: Editable Multi-Step Plan */}
+                  {engSpec && (
+                    <div className="border border-blue-200 rounded-md p-3.5 space-y-3 bg-white">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-[#0F2942]">
+                            2. Review & Refine Unification Steps ({engSpec.steps.length} join step{engSpec.steps.length === 1 ? "" : "s"})
+                          </div>
+                          <div className="text-[11px] text-slate-600">{engSpec.notes}</div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700">
+                            {engSpec.reasoning_mode === "gemini_assisted" ? "Gemini-Assisted Plan" : "Deterministic Key Discovery"}
+                          </span>
+                          <select
+                            value={engSpec.target_date_grain || ""}
+                            onChange={(e) => setEngSpec({ ...engSpec, target_date_grain: e.target.value || null })}
+                            className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
+                          >
+                            <option value="">Date Grain: Keep Native</option>
+                            <option value="day">Align to Daily</option>
+                            <option value="week">Align to Weekly</option>
+                            <option value="month">Align to Monthly</option>
+                            <option value="quarter">Align to Quarterly</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {engSpec.steps.map((st: any, idx: number) => (
+                          <div key={idx} className="p-3 rounded border border-slate-200 bg-slate-50/70 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-[#0F2942]">
+                                Step {st.step_index}: Join → {st.right_dataset_name}
+                              </span>
+                              <span className="text-[11px] text-slate-500">{st.rationale}</span>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-6 gap-2">
+                              <div>
+                                <label className="block text-[10px] text-slate-500 mb-0.5">Left Key(s) (comma-sep)</label>
+                                <input
+                                  value={(st.left_keys || []).join(", ")}
+                                  onChange={(e) => {
+                                    const next = [...engSpec.steps];
+                                    next[idx] = { ...st, left_keys: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) };
+                                    setEngSpec({ ...engSpec, steps: next });
+                                  }}
+                                  className="w-full px-2 py-1 border border-slate-300 rounded bg-white font-mono text-[11px]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-500 mb-0.5">Right Key(s) (comma-sep)</label>
+                                <input
+                                  value={(st.right_keys || []).join(", ")}
+                                  onChange={(e) => {
+                                    const next = [...engSpec.steps];
+                                    next[idx] = { ...st, right_keys: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) };
+                                    setEngSpec({ ...engSpec, steps: next });
+                                  }}
+                                  className="w-full px-2 py-1 border border-slate-300 rounded bg-white font-mono text-[11px]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-500 mb-0.5">Join Type</label>
+                                <select
+                                  value={st.join_type || "left"}
+                                  onChange={(e) => {
+                                    const next = [...engSpec.steps];
+                                    next[idx] = { ...st, join_type: e.target.value };
+                                    setEngSpec({ ...engSpec, steps: next });
+                                  }}
+                                  className="w-full px-2 py-1 border border-slate-300 rounded bg-white"
+                                >
+                                  <option value="left">LEFT</option>
+                                  <option value="inner">INNER</option>
+                                  <option value="outer">FULL OUTER</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-500 mb-0.5">Key Normalization</label>
+                                <select
+                                  value={st.normalize_keys || "lower_strip"}
+                                  onChange={(e) => {
+                                    const next = [...engSpec.steps];
+                                    next[idx] = { ...st, normalize_keys: e.target.value };
+                                    setEngSpec({ ...engSpec, steps: next });
+                                  }}
+                                  className="w-full px-2 py-1 border border-slate-300 rounded bg-white"
+                                >
+                                  <option value="lower_strip">Case & Trim</option>
+                                  <option value="state_to_name">US State Abbr → Name</option>
+                                  <option value="alphanumeric">Alphanumeric Only</option>
+                                  <option value="none">Exact Match</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-500 mb-0.5">Column Prefix</label>
+                                <input
+                                  value={st.column_prefix || ""}
+                                  onChange={(e) => {
+                                    const next = [...engSpec.steps];
+                                    next[idx] = { ...st, column_prefix: e.target.value };
+                                    setEngSpec({ ...engSpec, steps: next });
+                                  }}
+                                  placeholder="e.g. email_"
+                                  className="w-full px-2 py-1 border border-slate-300 rounded bg-white font-mono text-[11px]"
+                                />
+                              </div>
+                              <div className="flex items-end pb-1">
+                                <label className="inline-flex items-center gap-1.5 text-slate-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(st.aggregate_before_join)}
+                                    onChange={(e) => {
+                                      const next = [...engSpec.steps];
+                                      next[idx] = { ...st, aggregate_before_join: e.target.checked };
+                                      setEngSpec({ ...engSpec, steps: next });
+                                    }}
+                                  />
+                                  Pre-Aggregate
+                                </label>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          value={engOutputName}
+                          onChange={(e) => setEngOutputName(e.target.value)}
+                          placeholder="Unified dataset name..."
+                          className="px-2.5 py-1.5 border border-slate-300 rounded bg-white w-64"
+                        />
+                        <button
+                          type="button"
+                          disabled={engBusy}
+                          onClick={async () => {
+                            setEngBusy(true);
+                            setEngErr(null);
+                            try {
+                              const res = await api.engineerExecute({ spec: engSpec, materialize: false });
+                              setEngAudit(res);
+                            } catch (e: any) {
+                              setEngErr(e.message);
+                            } finally {
+                              setEngBusy(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 border border-slate-300 rounded bg-white text-slate-800 font-medium hover:bg-slate-50"
+                        >
+                          Audit & Preview Pipeline
+                        </button>
+                        <button
+                          type="button"
+                          disabled={engBusy}
+                          onClick={async () => {
+                            setEngBusy(true);
+                            setEngErr(null);
+                            try {
+                              const res = await api.engineerExecute({
+                                spec: engSpec,
+                                materialize: true,
+                                output_name: engOutputName || undefined,
+                                save_recipe: true,
+                                recipe_name: engOutputName || undefined,
+                              });
+                              setEngAudit(res);
+                              await onRefresh();
+                              setEngRecipes(await api.listJoinRecipes(projectId));
+                              if (res.materialized_dataset) {
+                                onSelectDataset(res.materialized_dataset.id);
+                                setSubTab("preview");
+                              }
+                            } catch (e: any) {
+                              setEngErr(e.message);
+                            } finally {
+                              setEngBusy(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 bg-[#0F2942] text-white font-medium rounded hover:bg-slate-800"
+                        >
+                          Materialize & Save Recipe
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Step C: Pipeline Audit Results */}
+                  {engAudit && (
+                    <div className="space-y-3 border border-slate-200 rounded-md p-3.5 bg-white">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
+                        <div className="p-2 bg-slate-50 border border-slate-200 rounded">
+                          <div className="text-slate-500">Unified Rows</div>
+                          <div className="font-semibold text-[#0F2942]">{engAudit.final_rows.toLocaleString()}</div>
+                        </div>
+                        <div className="p-2 bg-slate-50 border border-slate-200 rounded">
+                          <div className="text-slate-500">Unified Columns</div>
+                          <div className="font-semibold text-[#0F2942]">{engAudit.final_columns}</div>
+                        </div>
+                        <div className="p-2 bg-slate-50 border border-slate-200 rounded">
+                          <div className="text-slate-500">Date Grain</div>
+                          <div className="font-semibold text-[#0F2942]">{engAudit.target_date_grain || "Native"}</div>
+                        </div>
+                        <div className="p-2 bg-slate-50 border border-slate-200 rounded">
+                          <div className="text-slate-500">Inflation Risk</div>
+                          <div className={`font-semibold ${engAudit.has_inflation_risk ? "text-rose-700" : "text-emerald-700"}`}>
+                            {engAudit.has_inflation_risk ? "WARNING" : "Safe (0% Inflation)"}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto border border-slate-200 rounded">
+                        <table className="w-full text-xs text-left tabular-nums">
+                          <thead className="bg-slate-50 border-b border-slate-200">
+                            <tr>
+                              <th className="px-2.5 py-1.5">Step</th>
+                              <th className="px-2.5 py-1.5">Source</th>
+                              <th className="px-2.5 py-1.5">Keys</th>
+                              <th className="px-2.5 py-1.5">Cardinality</th>
+                              <th className="px-2.5 py-1.5">Match Rate</th>
+                              <th className="px-2.5 py-1.5">Rows</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {engAudit.step_audits.map((sa: any) => (
+                              <tr key={sa.step_index}>
+                                <td className="px-2.5 py-1.5 font-semibold">#{sa.step_index}</td>
+                                <td className="px-2.5 py-1.5">{sa.right_dataset_name}</td>
+                                <td className="px-2.5 py-1.5 font-mono text-[11px]">{sa.left_keys.join("+")} = {sa.right_keys.join("+")}</td>
+                                <td className="px-2.5 py-1.5">{sa.cardinality}</td>
+                                <td className="px-2.5 py-1.5">{sa.match_rate_pct}%</td>
+                                <td className="px-2.5 py-1.5">{sa.result_rows.toLocaleString()}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Saved Join Recipes */}
+                  {engRecipes.length > 0 && (
+                    <div className="border border-slate-200 rounded overflow-hidden">
+                      <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
+                        Saved Join Recipes ({engRecipes.length})
+                      </div>
+                      <div className="divide-y divide-slate-100">
+                        {engRecipes.map((rec) => (
+                          <div key={rec.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                            <div>
+                              <div className="font-medium text-[#0F2942]">{rec.name}</div>
+                              <div className="text-[10px] text-slate-500">{rec.spec?.steps?.length || 0} join step(s) · grain: {rec.spec?.target_date_grain || "native"}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const r = await api.runJoinRecipe(rec.id, { materialize: true });
+                                await onRefresh();
+                                if (r.materialized_dataset) {
+                                  onSelectDataset(r.materialized_dataset.id);
+                                  setSubTab("preview");
+                                }
+                              }}
+                              className="px-2.5 py-1 bg-[#1D4ED8] text-white rounded text-[11px] font-medium hover:bg-blue-800"
+                            >
+                              Re-run Recipe
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Subtab 6: §6.4 Quick 2-Table Audited Join Builder */}
               {subTab === "join" && (
                 <div className="p-4 space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs bg-slate-50 p-3 rounded border border-slate-200">

@@ -309,25 +309,66 @@ methodologies:
     follow_up_methods: ["equation_discovery"]
 
   audience_clustering:
-    name: "Segmentation, Clustering & PCA Discovery"
+    name: "Segmentation, Optimal-k Clustering & PCA Discovery"
     category: "Descriptive"
-    business_questions: ["q_segmentation_clustering", "q_underperforming_markets"]
+    business_questions: ["q_segmentation_clustering", "q_underperforming_markets", "q_audience_growth_opportunity"]
     library: "scikit-learn"
     function: "backend.analytics.segmentation.run_clustering"
     required_inputs: ["feature_columns"]
-    optional_inputs: ["entity_column", "n_clusters", "algorithm"]
+    optional_inputs: ["entity_column", "n_clusters", "algorithm", "auto_k"]
     data_requirements: { min_rows: 15, min_numeric: 2 }
     preconditions: ["At least 2 numeric features and >= 15 entities/rows"]
     parameters:
       algorithm: { type: "enum", options: ["kmeans", "hierarchical", "gmm", "dbscan"], default: "kmeans" }
       n_clusters: { type: "int", default: 4, min: 2, max: 12 }
+      auto_k: { type: "bool", default: true }
     validation: ["check_silhouette_score"]
-    outputs: ["segment_profiles", "pca_projection", "silhouette_score", "segment_sizes"]
-    visualizations: ["scatter", "bar"]
-    interpretation: "Discovers distinct behavioral or market segments with PCA 2D projection and indexed profile characteristics."
+    outputs: ["segment_profiles", "pca_projection", "pca_loadings", "optimal_k_curve", "silhouette_score", "synthetic_usa_audience_profile"]
+    visualizations: ["scatter", "bar", "line"]
+    interpretation: "Discovers optimal behavioral/market segments with Elbow/Silhouette tuning, PCA loadings, and SyntheticUSA audience export."
     limitations: ["Cluster assignments depend on feature scaling and chosen k; validate business distinctiveness."]
     alternatives: ["descriptive_group_ranking"]
-    follow_up_methods: ["rfm_clv_analysis"]
+    follow_up_methods: ["pca_factor_analysis", "lookalike_classification", "rfm_clv_analysis"]
+
+  pca_factor_analysis:
+    name: "PCA Factor & Dimensionality Analysis"
+    category: "Descriptive"
+    business_questions: ["q_segmentation_clustering", "q_audience_growth_opportunity"]
+    library: "scikit-learn"
+    function: "backend.analytics.segmentation.run_pca_factor_analysis"
+    required_inputs: ["feature_columns"]
+    optional_inputs: ["n_components"]
+    data_requirements: { min_rows: 10, min_numeric: 2 }
+    preconditions: ["At least 2 numeric features and >= 10 rows"]
+    parameters:
+      n_components: { type: "int", default: 5, min: 2, max: 10 }
+    validation: ["check_explained_variance"]
+    outputs: ["scree_chart", "factor_loadings", "factor_interpretations", "synthetic_usa_pca_profile"]
+    visualizations: ["line", "bar"]
+    interpretation: "Extracts orthogonal principal factors, scree variance curves, and feature loadings compatible with SyntheticUSA."
+    limitations: ["Captures linear orthogonal variance; interpret loadings on standardized scales."]
+    alternatives: ["audience_clustering"]
+    follow_up_methods: ["audience_clustering", "lookalike_classification"]
+
+  lookalike_classification:
+    name: "Multi-Class Propensity & Lookalike Classification"
+    category: "Predictive"
+    business_questions: ["q_propensity_conversion_ml", "q_audience_growth_opportunity", "q_segmentation_clustering"]
+    library: "scikit-learn"
+    function: "backend.analytics.predictive.run_lookalike_classification"
+    required_inputs: ["target_column", "feature_columns"]
+    optional_inputs: ["n_tiers"]
+    data_requirements: { min_rows: 24, min_numeric: 2 }
+    preconditions: ["At least 24 observations and 2+ classes or a numeric KPI to tier"]
+    parameters:
+      n_tiers: { type: "int", default: 3, min: 2, max: 5 }
+    validation: ["check_holdout_f1", "check_beats_baseline"]
+    outputs: ["classifier_leaderboard", "confusion_matrix", "class_profiles", "synthetic_usa_lookalike_profile"]
+    visualizations: ["bar"]
+    interpretation: "Trains multi-class RF/GBDT/DT lookalike classifiers with holdout confusion matrix and SyntheticUSA scoring weights."
+    limitations: ["Measures predictive discrimination rather than causal uplift."]
+    alternatives: ["ml_regression_forecast"]
+    follow_up_methods: ["audience_clustering", "pca_factor_analysis"]
 
   rfm_clv_analysis:
     name: "Customer Analytics: RFM, CLV & Retention/Churn"

@@ -3,7 +3,7 @@
 **Repository:** `c:/Users/aounj/OneDrive/Documents/AJ1/isaac` (`https://github.com/ajafarey/isaac`, branch `main`)  
 **Live Cloud Run URL:** `https://isaac-702560579217.us-east1.run.app` (GCP Project: `media-suite-518602` | Region: `us-east1` | GCS Bucket: `media-suite-ajafarey` mounted at `/app/data`)  
 **Local Server URL (when running):** `http://127.0.0.1:8010` (LAN: `http://<local-ip>:8010`)  
-**Last Verified:** 2026-12-23 (**25/25** `pytest` passing | `tsc -b && vite build` clean | Live **`gemini-3.8-flash`** verified end-to-end)
+**Last Verified:** 2026-12-27 (**32/32** `pytest` passing | `tsc -b && vite build` clean | Live **`gemini-3.8-flash`** verified | Priorities 1 & 2 Complete)
 
 ---
 
@@ -41,19 +41,31 @@
 
 ---
 
-## 2. Outstanding Tasks & Next Priorities
+## 2. Agreed Product Direction & Prioritized Build Roadmap
 
-1. **Cloud Run `GEMINI_API_KEY` Variable (2-minute manual step):**
-   - In Google Cloud Console → **Cloud Run** → **isaac** → **Edit & deploy new revision** → **Variables & Secrets** → add `GEMINI_API_KEY` with your active AI Studio key → click **Deploy** so the live cloud URL runs `gemini-3.8-flash` (local `.env` already has it).
-2. **Refresh Code Audit Bundle (optional, for Director re-audit):**
-   - Regenerate `documentation/ISAAC_CODE_AUDIT_BUNDLE.md` if your Director wants a fresh full-code snapshot reflecting all 20 remediated items.
-3. **Interactive Browser Walkthrough / Demo Polish:**
-   - Test a live demo run on `https://isaac-702560579217.us-east1.run.app` (Ask Isaac multi-step Q&A, Data -> Prepare reversible transforms, Scenario Lab transferred model, Blueprints run comparison, and PPTX export with native charts).
-4. **Future Phase 7 / Phase 8 Roadmap Enhancements (when ready):**
-   - Optional heavy statistical extras in `pyproject.toml`: Bayesian MCMC MMM (`pymc-marketing`), symbolic regression (`pysr`), `xgboost`/`lightgbm`, causal forests (`econml`/`doubleml`).
-   - Enterprise connectors: BigQuery / Snowflake / Databricks governed SQL adapters, Meta Ads / DV360 / Google Ads API ingestion connectors.
-   - Live ecosystem adapters: Common Ground context sync, Synthetic USA Census population & segment denominators, Newton Research validation API handoff.
-   - Multi-user SSO / RBAC (Google Identity / Okta / WPP IAM) & PostgreSQL migration when moving from solo demo to multi-team enterprise deployment.
+**Product Positioning:** Out-of-the-box **Always-On Intelligence Layer** deployable for any client (per-client isolated GCP Client Arcs handled by WPP infra via Isaac's portable container), fully compatible with **Newton Research** and human data scientists via Validation Packages and transparent methodology.
+
+### Priority 1 — Engineer (Disparate Dataset Unification & Joining) — COMPLETED & VERIFIED (2026-12-27)
+- **Delivered:** `backend/ingestion/engineer.py`, `join_recipes` SQLite table, 4 REST endpoints (`/api/v1/engineer/{suggest,execute,recipes,recipes/{id}/run}`), Ask Isaac NL joining, and `Data → Engineer (Multi-Join)` UI tab.
+- **Capabilities Verified (`tests/test_priority1_engineer.py` — 3/3 PASSED):** 2–6 disparate dataset unification, composite keys, date grain alignment (`day`/`week`/`month`/`quarter`), US state abbreviation/name normalization, additive vs. non-additive pre-aggregation, channel column prefixing, per-step & end-to-end inflation audit, saved reusable recipes, and `403` cross-project isolation.
+- **Director Review Artifact:** `priority_1_engineer_review.md`
+- **Backlog (Deferred):** Drag-and-drop Visual Node Canvas for Engineer & Blueprints.
+
+### Priority 2 — Clustering, Classification & PCA ↔ SyntheticUSA Bidirectional Bridge — COMPLETED & VERIFIED (2026-12-27)
+- **Delivered:** Optimal-k (`auto_k` silhouette/elbow) clustering + PCA loadings in `backend/analytics/segmentation.py`, dedicated `pca_factor_analysis`, multi-class & auto-tiered `lookalike_classification` vs. Majority-Class Baseline in `backend/analytics/predictive.py`, Ask Isaac NL routing, bidirectional `adapters/ecosystem.py` (v1.0.0 SyntheticUSA Census PUMS spine + Common Ground `ClientCompany`/`FeedContribution`), 6 REST endpoints (`/api/v1/adapters/synthetic-usa/*`), automatic SyntheticUSA Census TAM grounding inside `reach_frequency_analysis`, and Settings + Result Action Bar export/sync UI.
+- **Capabilities Verified (`tests/test_priority2_clustering_syntheticusa.py` — 4/4 PASSED):** Exact `k=3` recovery (`silhouette > 0.60`), `>=90%` top-2 PC variance capture, `>=85%` 3-class accuracy beating baseline, exact FIPS/age/income spine harmonization, offline fallback + mocked live `POST /api/score`, JSON & Parquet TAM ingestion, exact Sainsbury Reach/Frequency reconciliation from synced SyntheticUSA TAM, Common Ground `ClientCompany` sync, and `403` cross-project isolation.
+- **Director Review Artifact:** `priority_2_clustering_syntheticusa_review.md`
+
+### Priority 3 — Live Ad-Platform, Owned-Channel & Warehouse Connectors
+- **Cloud Warehouses:** BigQuery (top WPP priority), Snowflake, Databricks.
+- **Paid Media Platforms:** Meta Ads, Google Ads, DV360, CM360, TikTok Ads, LinkedIn Ads, Amazon Ads, The Trade Desk.
+- **Owned Channels & Commerce:** Klaviyo, Braze, Salesforce Marketing Cloud, Attentive (SMS), Shopify, GA4.
+
+### Priority 4 — Advanced Marketing Science (Progressive, Compatible with Newton)
+- Optional isolated containers/extras: Bayesian MCMC MMM (`pymc-marketing` / `meridian`), `PySR` symbolic regression, `XGBoost` / `LightGBM` + SHAP, Causal Forests / DoubleML (`econml` / `doubleml`), survival/BG-NBD CLV, clean-room reach curves, experiment power planner.
+
+### Priority 5 — Enterprise Hardening & Backlog
+- WPP SSO/IAP identity header passthrough & RBAC, Cloud SQL PostgreSQL (for multi-instance autoscaling), scheduled L2–L5 monitoring/actions, direct native PDF export, Visual Node Canvas (Engineer & Blueprints), and refreshed Director audit bundle when needed.
 
 ---
 
@@ -81,7 +93,7 @@ Set-Location "c:\Users\aounj\OneDrive\Documents\AJ1\isaac"
 Set-Location "c:\Users\aounj\OneDrive\Documents\AJ1\isaac"
 .\.venv\Scripts\python.exe -m pytest -v
 ```
-- Expected result: **25 passed** in ~60 seconds.
+- Expected result: **32 passed** in ~70 seconds.
 
 ### Step 4 — Rebuild Frontend (only needed after editing `frontend/src/*`)
 ```powershell

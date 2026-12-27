@@ -316,6 +316,12 @@ def _build_deterministic_steps(
     if any(tok in q_low for tok in ("market", "dma", "geo", "underperforming")) and "geographic_opportunity" in eligible_ids:
         return [{"method_id": "geographic_opportunity", "params": base_params, "purpose": "Benchmark geographic efficiency and expansion headroom."}], new_ctx, "Selected Geographic Opportunity Analysis."
 
+    if any(tok in q_low for tok in ("pca", "principal component", "factor loading", "factor analysis")) and "pca_factor_analysis" in eligible_ids:
+        return [{"method_id": "pca_factor_analysis", "params": base_params, "purpose": "Extract principal factors, scree variance curve, and feature loadings."}], new_ctx, "Selected PCA Factor & Dimensionality Analysis."
+
+    if any(tok in q_low for tok in ("lookalike", "propensity", "classify", "classification")) and "lookalike_classification" in eligible_ids:
+        return [{"method_id": "lookalike_classification", "params": base_params, "purpose": "Train multi-class lookalike/propensity classifier with SyntheticUSA scoring weights."}], new_ctx, "Selected Multi-Class Propensity & Lookalike Classification."
+
     if any(tok in q_low for tok in ("cluster", "segment", "similar", "purchasing pattern")) and "audience_clustering" in eligible_ids:
         return [{"method_id": "audience_clustering", "params": base_params, "purpose": "Discover behavioral segments with PCA and Silhouette scoring."}], new_ctx, "Selected Clustering & PCA Segmentation."
 
@@ -645,6 +651,122 @@ def ask_isaac(
             ctx["previous_analysis_id"] = analysis_res.analysis_id
             _save_session_context(conversation_id, ctx)
             return _finalize_turn(conversation_id, assistant_text, analysis_res, follow_ups, steps_trace, "deterministic_fallback", ctx, {}, verify_narrative_numbers(assistant_text, analysis_res))
+
+    # Special case: Natural-Language Multi-Dataset Joining ("Join X and Y by week and DMA" / "Unify my datasets")
+    if re.search(r"\b(join|unify|merge|combine)\b", question.lower()) and any(
+        tok in question.lower() for tok in ("dataset", "datasets", "table", "tables", "file", "files", " and ", " with ", "by week", "by dma", "by date", "by market")
+    ):
+        with db.connect() as conn:
+            proj_ds_rows = conn.execute("SELECT id, name FROM datasets WHERE project_id = ? ORDER BY created_at DESC", (project_id,)).fetchall()
+        proj_datasets = [dict(r) for r in proj_ds_rows]
+        if len(proj_datasets) >= 2:
+            q_low = question.lower()
+            matched_ids: list[str] = [dataset_id]
+            scored_cands: list[tuple[float, str]] = []
+            for cand in proj_datasets:
+                if cand["id"] == dataset_id:
+                    continue
+                cname_low = cand["name"].lower().strip()
+                if cname_low and cname_low in q_low:
+                    scored_cands.append((10.0, cand["id"]))
+                    continue
+                name_tokens = [t for t in re.split(r"[^a-z0-9]+", cname_low) if len(t) >= 2 and t not in ("data", "dataset", "rows", "sample", "reference", "the", "and")]
+                if not name_tokens:
+                    continue
+                hits = sum(1 for tok in name_tokens if re.search(rf"\b{re.escape(tok)}\b", q_low))
+                ratio = hits / len(name_tokens)
+                if hits >= 2 or ratio >= 0.65:
+                    scored_cands.append((ratio + hits * 0.25, cand["id"]))
+            scored_cands.sort(key=lambda x: x[0], reverse=True)
+            for _, cid in scored_cands[:4]:
+                if cid not in matched_ids:
+                    matched_ids.append(cid)
+            # If user said "join all datasets" or mentioned only 1 name, include the next most recent project dataset
+            if len(matched_ids) < 2:
+                matched_ids.append(next(c["id"] for c in proj_datasets if c["id"] != dataset_id))
+            matched_ids = matched_ids[:6]
+
+            from backend.ingestion.engineer import execute_engineer_pipeline, suggest_join_plan
+
+            plan = suggest_join_plan(matched_ids, base_dataset_id=dataset_id, goal_hint=question, active_project_id=project_id)
+            if "by week" in q_low or "weekly" in q_low:
+                plan["target_date_grain"] = "week"
+            elif "by month" in q_low or "monthly" in q_low:
+                plan["target_date_grain"] = "month"
+
+            eng_res = execute_engineer_pipeline(
+                plan,
+                materialize=True,
+                output_name=f"Unified ({len(matched_ids)} datasets)",
+                save_recipe=True,
+                active_project_id=project_id,
+            )
+            mat_ds = eng_res["materialized_dataset"]
+            step_rows = [
+                {
+                    "step": s["step_index"],
+                    "joined_dataset": s["right_dataset_name"],
+                    "keys": f"{s['left_keys']} = {s['right_keys']}",
+                    "grain": s["date_rollup_grain"] or "native",
+                    "cardinality": s["cardinality"],
+                    "match_rate_pct": s["match_rate_pct"],
+                    "result_rows": s["result_rows"],
+                }
+                for s in eng_res["step_audits"]
+            ]
+            hm = [
+                VerifiedMetric(metric_id="eng_sources", label="Datasets Unified", value=len(matched_ids), formatted=str(len(matched_ids)), classification=EvidentiaryClass.OBSERVED),
+                VerifiedMetric(metric_id="eng_rows", label="Unified Rows", value=eng_res["final_rows"], formatted=f"{eng_res['final_rows']:,}", classification=EvidentiaryClass.OBSERVED),
+                VerifiedMetric(metric_id="eng_cols", label="Unified Columns", value=eng_res["final_columns"], formatted=str(eng_res["final_columns"]), classification=EvidentiaryClass.OBSERVED),
+                VerifiedMetric(metric_id="eng_inflation", label="Inflation Risk", value=0 if not eng_res["has_inflation_risk"] else 1, formatted="Safe (0% inflation)" if not eng_res["has_inflation_risk"] else "Warning", classification=EvidentiaryClass.OBSERVED),
+            ]
+            summary = (
+                f"Unified {len(matched_ids)} datasets into '{mat_ds['name']}' ({eng_res['final_rows']:,} rows × {eng_res['final_columns']} columns; "
+                f"grain: {eng_res['target_date_grain'] or 'native'}). "
+                f"Average match rate across {len(step_rows)} step(s): {sum(s['match_rate_pct'] for s in step_rows)/max(len(step_rows),1):.1f}%. "
+                f"Saved reusable join recipe '{eng_res['saved_recipe']['id']}'."
+            )
+            eng_analysis = persist_analysis_result(
+                AnalysisResult(
+                    analysis_id=db.new_id("anl"),
+                    project_id=project_id,
+                    dataset_id=mat_ds["id"],
+                    title=f"Engineer Unification — {mat_ds['name']}",
+                    question=question,
+                    category=QuestionCategory.DESCRIPTIVE,
+                    classification=EvidentiaryClass.OBSERVED,
+                    executive_summary=summary,
+                    headline_metrics=hm,
+                    charts=[],
+                    tables=[TableData(table_id="engineer_audit", title="Multi-Step Join Audit", columns=list(step_rows[0].keys()), rows=step_rows, total_rows=len(step_rows))],
+                    evidence_facts={m.metric_id: m for m in hm},
+                    warnings=eng_res["warnings"],
+                    business_implications=["Unified disparate data sources with automated pre-aggregation and key normalization to prevent double-counting."],
+                    recommended_actions=[{"action": f"Switch active dataset to '{mat_ds['name']}' and run Explore or KPI diagnostics.", "priority": "High"}],
+                    follow_up_questions=["Summarize the unified dataset", "Which variables have the strongest relationship with revenue?"],
+                    applied_context={"interpreted_question": question, "unified_dataset_id": mat_ds["id"], "source_dataset_ids": matched_ids, "filter_summary": f"Unified {len(matched_ids)} datasets"},
+                    reasoning_mode=plan["reasoning_mode"],
+                    methodology=MethodologyLayer(
+                        method_id="engineer_unification",
+                        method_name="Engineer Multi-Dataset Unification Pipeline",
+                        category="Descriptive",
+                        library="pandas + duckdb + parquet",
+                        function_ref="backend.ingestion.engineer.execute_engineer_pipeline",
+                        dataset_id=mat_ds["id"],
+                        dataset_name=mat_ds["name"],
+                        row_count_used=eng_res["final_rows"],
+                        parameters={"source_dataset_ids": matched_ids, "target_date_grain": eng_res["target_date_grain"]},
+                        limitations=["Check unmatched rows when joining disparate channels with non-overlapping flight dates."],
+                        code_reference="backend/ingestion/engineer.py::execute_engineer_pipeline",
+                        provenance_hash=compute_provenance_hash({"sources": matched_ids, "rows": eng_res["final_rows"]}),
+                    ),
+                )
+            )
+            ctx["active_dataset_id"] = mat_ds["id"]
+            ctx["previous_analysis_id"] = eng_analysis.analysis_id
+            _save_session_context(conversation_id, ctx)
+            steps_trace.append(f"Engineer unified {len(matched_ids)} datasets into '{mat_ds['id']}' ({eng_res['final_rows']:,} rows).")
+            return _finalize_turn(conversation_id, summary, eng_analysis, eng_analysis.follow_up_questions, steps_trace, plan["reasoning_mode"], ctx, {}, verify_narrative_numbers(summary, eng_analysis))
 
     # Special case: What-If investment shift ("What happens if we increase investment by 15%?" / "Reduce television by 20%")
     pct_shift, shift_target = _extract_pct_shift(question)

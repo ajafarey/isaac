@@ -24,6 +24,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
   const [grants, setGrants] = useState<any[]>([]);
   const [audit, setAudit] = useState<any[]>([]);
   const [adapters, setAdapters] = useState<any[]>([]);
+  const [suDenoms, setSuDenoms] = useState<any>(null);
+  const [suUrl, setSuUrl] = useState<string>("");
+  const [suMsg, setSuMsg] = useState<string | null>(null);
+  const [suErr, setSuErr] = useState<string | null>(null);
   const [kpis, setKpis] = useState<any[]>([]);
 
   // New permission grant form (L2-L5)
@@ -39,13 +43,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
   const [kpiFormula, setKpiFormula] = useState("(SUM(revenue) - SUM(spend)) / SUM(spend)");
 
   const loadAll = async () => {
-    const [l, mRes, g, au, ad, kp] = await Promise.all([
+    const [l, mRes, g, au, ad, kp, suD] = await Promise.all([
       api.getLlmSettings(),
       api.getLlmModels().catch(() => ({ models: [] })),
       api.listPermissions(projectId),
       api.permissionAudit(),
       api.listAdapters(),
       api.getKpis(projectId),
+      api.syntheticUsaDenominators(projectId).catch(() => ({ denominators: null })),
     ]);
     setLlm({ ...l });
     if (mRes?.models?.length) setLlmModels(mRes.models);
@@ -53,6 +58,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
     setAudit(au);
     setAdapters(ad);
     setKpis(kp.custom_kpis || []);
+    setSuDenoms(suD?.denominators || null);
   };
 
   useEffect(() => {
@@ -301,6 +307,69 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
                 </span>
               </div>
             ))}
+          </div>
+
+          {/* Priority 2: Live + File Handoff SyntheticUSA Bidirectional Bridge */}
+          <div className="mt-3 pt-3 border-t border-slate-200 space-y-2">
+            <div className="font-semibold text-[#0F2942]">SyntheticUSA Bidirectional Bridge (Census PUMS Denominators)</div>
+            <p className="text-[11px] text-slate-600">
+              Sync Census population denominators &amp; Growth Matrix segments live from SyntheticUSA API or upload a SyntheticUSA export (.parquet / .csv / .json). Synced TAM denominators feed directly into Reach &amp; Frequency.
+            </p>
+            {suDenoms && (
+              <div className="p-2 bg-emerald-50 border border-emerald-200 rounded text-[11px] text-emerald-900">
+                <strong>Active SyntheticUSA Census TAM:</strong> {Number(suDenoms.total_tam_pop).toLocaleString()} population ({suDenoms.states_count} states, {suDenoms.macro_persona_count} macro-personas · via {suDenoms.transport})
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={suUrl}
+                onChange={(e) => setSuUrl(e.target.value)}
+                placeholder="Optional SyntheticUSA URL (e.g. http://127.0.0.1:8000)"
+                className="flex-1 min-w-[200px] px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  setSuErr(null);
+                  setSuMsg(null);
+                  try {
+                    const r = await api.syntheticUsaIngest(projectId, { source_url: suUrl || undefined, materialize_dataset: true });
+                    setSuDenoms(r.denominators);
+                    setSuMsg(`Synced SyntheticUSA TAM (${Number(r.denominators.total_tam_pop).toLocaleString()} pop) and materialized segments dataset.`);
+                  } catch (e: any) {
+                    setSuErr(e.message);
+                  }
+                }}
+                className="px-2.5 py-1 bg-[#1D4ED8] text-white rounded text-[11px] font-medium hover:bg-blue-800"
+              >
+                Sync Live API
+              </button>
+              <label className="cursor-pointer px-2.5 py-1 border border-slate-300 rounded bg-white text-slate-700 text-[11px] hover:bg-slate-50">
+                Upload SyntheticUSA Export
+                <input
+                  type="file"
+                  accept=".parquet,.csv,.json"
+                  className="hidden"
+                  onChange={async (ev) => {
+                    const f = ev.target.files?.[0];
+                    if (!f) return;
+                    setSuErr(null);
+                    setSuMsg(null);
+                    try {
+                      const r = await api.syntheticUsaUpload(projectId, f);
+                      setSuDenoms(r.denominators);
+                      setSuMsg(`Imported SyntheticUSA file (${Number(r.denominators.total_tam_pop).toLocaleString()} pop) into project.`);
+                    } catch (e: any) {
+                      setSuErr(e.message);
+                    } finally {
+                      ev.target.value = "";
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            {suMsg && <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded">{suMsg}</div>}
+            {suErr && <div className="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded">{suErr}</div>}
           </div>
         </div>
 

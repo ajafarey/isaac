@@ -44,6 +44,11 @@ def _clean_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
             sample = df[col].dropna().astype(str).head(200)
             if len(sample) == 0:
                 continue
+            # Preserve leading zeros on ZIP/FIPS/PUMA string identifier columns
+            lname = col.lower()
+            if any(tok in lname for tok in ("zip", "postal", "fips", "puma")):
+                continue
+
             # Check currency/percent strings
             matches = sample.apply(lambda x: bool(CURRENCY_PCT_RE.match(x)))
             if matches.mean() >= 0.85:
@@ -51,7 +56,7 @@ def _clean_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
                 cleaned = (
                     df[col]
                     .astype(str)
-                    .str.replace(r"[\$\€\£,% ]", "", regex=True)
+                    .str.replace(r"[$€£,% ]", "", regex=True)
                     .replace({"": np.nan, "nan": np.nan, "None": np.nan})
                 )
                 numeric = pd.to_numeric(cleaned, errors="coerce")

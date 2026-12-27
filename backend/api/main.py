@@ -14,7 +14,16 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from adapters.ecosystem import ECOSYSTEM_CATALOG, export_for_common_ground, ingest_common_ground_context
+from adapters.ecosystem import (
+    ECOSYSTEM_CATALOG,
+    export_for_common_ground,
+    export_for_synthetic_usa,
+    export_synthetic_usa_1pd_csv,
+    get_project_synthetic_usa_denominators,
+    ingest_common_ground_context,
+    ingest_synthetic_usa_denominators,
+    push_to_synthetic_usa,
+)
 from backend.analytics.dispatcher import execute_registered_method
 from backend.analytics.explore_and_discovery import run_auto_explore, run_discovery_engine
 from backend.analytics.optimization import default_scenario_template, evaluate_and_optimize_scenario, list_scenarios, save_scenario
@@ -35,6 +44,7 @@ from backend.core.permissions import (
     verify_analysis_project,
     verify_conversation_project,
 )
+from backend.ingestion.engineer import execute_engineer_pipeline, list_join_recipes, run_join_recipe, save_join_recipe, suggest_join_plan
 from backend.ingestion.service import (
     audit_and_execute_join,
     get_dataset_detail,
@@ -171,6 +181,26 @@ class JoinReq(BaseModel):
     join_type: str = "left"
     aggregate_right_before_join: bool = False
     materialize: bool = False
+    output_name: str | None = None
+
+
+class EngineerSuggestReq(BaseModel):
+    dataset_ids: list[str]
+    base_dataset_id: str | None = None
+    goal_hint: str | None = None
+
+
+class EngineerExecuteReq(BaseModel):
+    spec: dict[str, Any]
+    materialize: bool = False
+    output_name: str | None = None
+    save_recipe: bool = False
+    recipe_name: str | None = None
+
+
+class EngineerRecipeRunReq(BaseModel):
+    dataset_overrides: dict[str, str] = Field(default_factory=dict)
+    materialize: bool = True
     output_name: str | None = None
 
 
@@ -483,6 +513,45 @@ def delete_dataset(dataset_id: str, request: Request) -> dict[str, Any]:
     with db.connect() as conn:
         conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
     return {"deleted": True, "dataset_id": dataset_id}
+
+
+# --- Priority 1: Engineer (Multi-Dataset Unification & Join Recipes) ---
+@app.post("/api/v1/engineer/suggest")
+def engineer_suggest(req: EngineerSuggestReq, request: Request) -> dict[str, Any]:
+    return suggest_join_plan(
+        dataset_ids=req.dataset_ids,
+        base_dataset_id=req.base_dataset_id,
+        goal_hint=req.goal_hint,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.post("/api/v1/engineer/execute")
+def engineer_execute(req: EngineerExecuteReq, request: Request) -> dict[str, Any]:
+    return execute_engineer_pipeline(
+        spec=req.spec,
+        materialize=req.materialize,
+        output_name=req.output_name,
+        save_recipe=req.save_recipe,
+        recipe_name=req.recipe_name,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.get("/api/v1/engineer/recipes")
+def engineer_list_recipes(project_id: str | None = None) -> list[dict[str, Any]]:
+    return list_join_recipes(project_id=project_id)
+
+
+@app.post("/api/v1/engineer/recipes/{recipe_id}/run")
+def engineer_run_recipe(recipe_id: str, req: EngineerRecipeRunReq, request: Request) -> dict[str, Any]:
+    return run_join_recipe(
+        recipe_id=recipe_id,
+        dataset_overrides=req.dataset_overrides,
+        materialize=req.materialize,
+        output_name=req.output_name,
+        active_project_id=_active_project_id(request),
+    )
 
 
 # --- Custom KPIs ---
@@ -802,10 +871,81 @@ def update_llm_settings(req: LLMConfigReq) -> dict[str, Any]:
     return get_llm_settings()
 
 
-# --- Ecosystem Adapters (§15) ---
+class SyntheticUsaPushReq(BaseModel):
+    dataset_id: str
+    analysis_id: str | None = None
+    target_url: str | None = None
+
+
+class SyntheticUsaIngestReq(BaseModel):
+    source_url: str | None = None
+    payload: dict[str, Any] | None = None
+    materialize_dataset: bool = True
+
+
+# --- Ecosystem Adapters (§15 & Priority 2 SyntheticUSA / Common Ground Bridge) ---
 @app.get("/api/v1/adapters")
 def list_adapters() -> list[dict[str, Any]]:
     return ECOSYSTEM_CATALOG
+
+
+@app.get("/api/v1/adapters/synthetic-usa/export/{dataset_id}")
+def synthetic_usa_export_json(dataset_id: str, request: Request, analysis_id: str | None = None) -> dict[str, Any]:
+    return export_for_synthetic_usa(dataset_id, analysis_id=analysis_id, active_project_id=_active_project_id(request))
+
+
+@app.get("/api/v1/adapters/synthetic-usa/export/{dataset_id}/csv")
+def synthetic_usa_export_csv(dataset_id: str, request: Request) -> Response:
+    data = export_synthetic_usa_1pd_csv(dataset_id, active_project_id=_active_project_id(request))
+    return Response(
+        content=data,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="synthetic_usa_1pd_{dataset_id}.csv"'},
+    )
+
+
+@app.post("/api/v1/adapters/synthetic-usa/push")
+def synthetic_usa_push(req: SyntheticUsaPushReq, request: Request) -> dict[str, Any]:
+    return push_to_synthetic_usa(
+        dataset_id=req.dataset_id,
+        analysis_id=req.analysis_id,
+        target_url=req.target_url,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.post("/api/v1/adapters/synthetic-usa/ingest/{project_id}")
+def synthetic_usa_ingest(project_id: str, req: SyntheticUsaIngestReq, request: Request) -> dict[str, Any]:
+    return ingest_synthetic_usa_denominators(
+        project_id=project_id,
+        payload=req.payload,
+        source_url=req.source_url,
+        materialize_dataset=req.materialize_dataset,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.post("/api/v1/adapters/synthetic-usa/upload/{project_id}")
+async def synthetic_usa_upload(
+    project_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    materialize_dataset: bool = Form(True),
+) -> dict[str, Any]:
+    content = await file.read()
+    return ingest_synthetic_usa_denominators(
+        project_id=project_id,
+        file_bytes=content,
+        filename=file.filename or "synthetic_usa_export.parquet",
+        materialize_dataset=materialize_dataset,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.get("/api/v1/adapters/synthetic-usa/denominators/{project_id}")
+def synthetic_usa_denominators(project_id: str, request: Request) -> dict[str, Any]:
+    assert_project_access(project_id, _active_project_id(request), f"project '{project_id}'")
+    return {"project_id": project_id, "denominators": get_project_synthetic_usa_denominators(project_id)}
 
 
 @app.get("/api/v1/adapters/common-ground/brief/{project_id}/{analysis_id}")

@@ -60,10 +60,31 @@ def run_clustering(dataset_id: str, params: dict[str, Any] | None = None) -> Ana
         raise ValueError("Need at least 6 distinct entities/observations for clustering after filtering.")
 
     algo = (params.get("algorithm") or "kmeans").lower()
-    k = min(int(params.get("n_clusters", 4)), max(2, len(work) - 1))
+    explicit_k = params.get("n_clusters")
+    auto_k = bool(params.get("auto_k", explicit_k is None)) and algo == "kmeans"
 
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(work[features].values.astype(float))
+
+    # Optimal-k Elbow & Silhouette diagnostics (Priority 2)
+    k_tuning_rows: list[dict[str, Any]] = []
+    max_k_test = min(8, len(work) - 1)
+    if max_k_test >= 2:
+        for cand_k in range(2, max_k_test + 1):
+            km_c = KMeans(n_clusters=cand_k, n_init=8, random_state=42)
+            lbl_c = km_c.fit_predict(X_scaled)
+            s_c = float(silhouette_score(X_scaled, lbl_c)) if len(set(lbl_c)) >= 2 else 0.0
+            k_tuning_rows.append({
+                "k": cand_k,
+                "silhouette_score": round(s_c, 4),
+                "inertia": round(float(km_c.inertia_), 2),
+            })
+
+    if auto_k and k_tuning_rows:
+        best_k_row = max(k_tuning_rows, key=lambda r: r["silhouette_score"])
+        k = int(best_k_row["k"])
+    else:
+        k = min(int(explicit_k or 4), max(2, len(work) - 1))
 
     if algo == "hierarchical":
         labels = AgglomerativeClustering(n_clusters=k).fit_predict(X_scaled)
@@ -72,21 +93,31 @@ def run_clustering(dataset_id: str, params: dict[str, Any] | None = None) -> Ana
         labels = GaussianMixture(n_components=k, random_state=42).fit_predict(X_scaled)
         algo_name = "Gaussian Mixture Model"
     elif algo == "dbscan":
-        labels = DBSCAN(eps=0.9, min_samples=3).fit_predict(X_scaled)
+        labels = DBSCAN(eps=float(params.get("eps", 0.9)), min_samples=int(params.get("min_samples", 3))).fit_predict(X_scaled)
         algo_name = "DBSCAN Density Clustering"
     else:
         labels = KMeans(n_clusters=k, n_init=10, random_state=42).fit_predict(X_scaled)
-        algo_name = "K-Means Clustering"
+        algo_name = "K-Means Clustering (Optimal-k)" if auto_k else "K-Means Clustering"
 
     work["cluster"] = [f"Segment {lbl + 1}" if lbl >= 0 else "Noise / Outlier" for lbl in labels]
     n_unique_clusters = len(set(labels) - {-1})
     sil = float(silhouette_score(X_scaled, labels)) if n_unique_clusters >= 2 and len(work) > n_unique_clusters else 0.0
 
-    pca = PCA(n_components=2, random_state=42)
+    n_pca = min(len(features), len(work), 4)
+    pca = PCA(n_components=max(2, n_pca), random_state=42)
     coords = pca.fit_transform(X_scaled)
     work["pc1"] = coords[:, 0]
     work["pc2"] = coords[:, 1]
-    var_explained = float(sum(pca.explained_variance_ratio_) * 100.0)
+    var_explained = float(sum(pca.explained_variance_ratio_[:2]) * 100.0)
+
+    # PCA Factor Loadings table for interpretation & SyntheticUSA feature translation
+    loadings_rows: list[dict[str, Any]] = []
+    for f_idx, f_name in enumerate(features):
+        l_row: dict[str, Any] = {"feature": f_name}
+        for pc_i in range(min(3, pca.components_.shape[0])):
+            l_row[f"PC{pc_i + 1}"] = round(float(pca.components_[pc_i, f_idx]), 4)
+        l_row["primary_factor"] = f"PC{int(np.argmax(np.abs(pca.components_[:min(3, pca.components_.shape[0]), f_idx]))) + 1}"
+        loadings_rows.append(l_row)
 
     global_means = work[features].mean()
     prof_rows: list[dict[str, Any]] = []
@@ -129,12 +160,42 @@ def run_clustering(dataset_id: str, params: dict[str, Any] | None = None) -> Ana
         },
     )
     size_chart = make_bar_chart("cluster_sizes", "Segment Sizes", [r["segment"] for r in prof_rows], [r["size"] for r in prof_rows], series_name="Entities")
+    charts = [pca_chart, size_chart]
+    if k_tuning_rows:
+        charts.append(
+            make_line_chart(
+                "cluster_optimal_k",
+                "Optimal-k Silhouette Tuning Curve",
+                [f"k={r['k']}" for r in k_tuning_rows],
+                [{"name": "Silhouette Score", "data": [r["silhouette_score"] for r in k_tuning_rows], "color": "#0D9488"}],
+                subtitle=f"Selected k={k} (Silhouette={sil:.3f})",
+            )
+        )
+
+    applied_context["synthetic_usa_audience_profile"] = {
+        "schema": "isaac.synthetic_usa.audience_profile.v1",
+        "entity_dimension": entity_label,
+        "algorithm": algo_name,
+        "n_clusters": n_unique_clusters,
+        "silhouette_score": round(sil, 4),
+        "features": features,
+        "pca_variance_explained_pct": [round(float(v * 100.0), 2) for v in pca.explained_variance_ratio_],
+        "pca_loadings": loadings_rows,
+        "segments": prof_rows,
+    }
 
     hm = [
         VerifiedMetric(metric_id="n_clusters", label="Discovered Segments", value=n_unique_clusters, formatted=str(n_unique_clusters), classification=EvidentiaryClass.ESTIMATED),
         VerifiedMetric(metric_id="silhouette", label="Silhouette Score", value=round(sil, 3), formatted=f"{sil:.3f}", classification=EvidentiaryClass.ESTIMATED),
         VerifiedMetric(metric_id="pca_var", label="PCA 2D Variance", value=round(var_explained, 1), formatted=f"{var_explained:.1f}%", classification=EvidentiaryClass.OBSERVED),
     ]
+    tables = [
+        TableData(table_id="cluster_profiles", title="Segment Profiles & Distinguishing Traits", columns=list(prof_rows[0].keys()), rows=prof_rows, total_rows=len(prof_rows)),
+        TableData(table_id="cluster_pca_loadings", title="PCA Factor Loadings (SyntheticUSA Feature Mapping)", columns=list(loadings_rows[0].keys()), rows=loadings_rows, total_rows=len(loadings_rows)),
+    ]
+    if k_tuning_rows:
+        tables.append(TableData(table_id="cluster_k_tuning", title="Optimal-k Diagnostics (Silhouette & Elbow Inertia)", columns=["k", "silhouette_score", "inertia"], rows=k_tuning_rows, total_rows=len(k_tuning_rows)))
+
     res = AnalysisResult(
         analysis_id=db.new_id("anl"),
         project_id=ds["project_id"],
@@ -143,10 +204,10 @@ def run_clustering(dataset_id: str, params: dict[str, Any] | None = None) -> Ana
         question=params.get("question", f"Segment {entity_label} into behavioral clusters"),
         category=QuestionCategory.DESCRIPTIVE,
         classification=EvidentiaryClass.ESTIMATED,
-        executive_summary=f"Segmented {len(work):,} {entity_label} into {n_unique_clusters} clusters using {algo_name} over {len(features)} standardized features (Silhouette={sil:.3f}; PCA captures {var_explained:.1f}% variance).",
+        executive_summary=f"Segmented {len(work):,} {entity_label} into {n_unique_clusters} clusters using {algo_name} over {len(features)} standardized features (Silhouette={sil:.3f}; PCA 2D captures {var_explained:.1f}% variance). Ready for 1-click export to SyntheticUSA.",
         headline_metrics=hm,
-        charts=[pca_chart, size_chart],
-        tables=[TableData(table_id="cluster_profiles", title="Segment Profiles & Distinguishing Traits", columns=list(prof_rows[0].keys()), rows=prof_rows, total_rows=len(prof_rows))],
+        charts=charts,
+        tables=tables,
         evidence_facts={m.metric_id: m for m in hm},
         applied_context=applied_context,
         business_implications=["Reveals natural peer groups for differentiated messaging, geo-test matching, and Synthetic USA audience enrichment."],
@@ -166,6 +227,132 @@ def run_clustering(dataset_id: str, params: dict[str, Any] | None = None) -> Ana
             limitations=["Unsupervised clusters depend on feature selection and scaling."],
             code_reference="backend/analytics/segmentation.py::run_clustering",
             provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "clustering", "algo": algo, "k": k, "filters": applied_context["applied_filters"]}),
+        ),
+    )
+    return persist_analysis_result(res)
+
+
+def run_pca_factor_analysis(dataset_id: str, params: dict[str, Any] | None = None) -> AnalysisResult:
+    """Dedicated PCA Dimensionality Reduction & Factor Interpretation (Priority 2 — SyntheticUSA bridge)."""
+    params = params or {}
+    ds, df, mappings, applied_context = load_filtered_dataset(dataset_id, params)
+    profile = ds["profile"]
+    features = params.get("feature_columns") or profile["numeric_columns"][:10]
+    features = [c for c in features if c in df.columns and pd.api.types.is_numeric_dtype(df[c])]
+    if len(features) < 2:
+        raise ValueError("PCA Factor Analysis requires at least 2 numeric feature columns.")
+
+    sub = df[features].dropna()
+    if len(sub) > 10000:
+        sub = sub.sample(10000, random_state=42)
+    if len(sub) < 6:
+        raise ValueError("Need at least 6 complete observations for PCA Factor Analysis.")
+
+    n_comp = min(int(params.get("n_components", 5)), len(features), len(sub) - 1)
+    X_scaled = StandardScaler().fit_transform(sub.values.astype(float))
+    pca = PCA(n_components=n_comp, random_state=42)
+    pca.fit(X_scaled)
+
+    exp_var = [round(float(v * 100.0), 2) for v in pca.explained_variance_ratio_]
+    cum_var = [round(float(v * 100.0), 2) for v in np.cumsum(pca.explained_variance_ratio_)]
+    pc_names = [f"PC{i + 1}" for i in range(n_comp)]
+
+    scree_chart = make_line_chart(
+        "pca_scree_chart",
+        "PCA Scree & Cumulative Explained Variance (%)",
+        pc_names,
+        [
+            {"name": "Individual Variance (%)", "data": exp_var, "type": "bar", "color": "#1D4ED8"},
+            {"name": "Cumulative Variance (%)", "data": cum_var, "type": "line", "color": "#0F2942"},
+        ],
+        subtitle=f"Top 2 PCs capture {cum_var[min(1, len(cum_var) - 1)]:.1f}% of total variance across {len(features)} features",
+    )
+
+    factor_interpretations: list[dict[str, Any]] = []
+    for pc_i in range(n_comp):
+        weights = list(zip(features, pca.components_[pc_i]))
+        weights.sort(key=lambda x: abs(x[1]), reverse=True)
+        top_pos = [f"{f} ({w:+.2f})" for f, w in weights if w > 0.25][:3]
+        top_neg = [f"{f} ({w:+.2f})" for f, w in weights if w < -0.25][:3]
+        factor_interpretations.append({
+            "component": f"PC{pc_i + 1}",
+            "variance_explained_pct": exp_var[pc_i],
+            "cumulative_pct": cum_var[pc_i],
+            "top_positive_drivers": ", ".join(top_pos) or "—",
+            "top_negative_drivers": ", ".join(top_neg) or "—",
+        })
+
+    loadings_rows: list[dict[str, Any]] = []
+    for f_idx, f_name in enumerate(features):
+        row: dict[str, Any] = {"feature": f_name}
+        for pc_i in range(n_comp):
+            row[f"PC{pc_i + 1}"] = round(float(pca.components_[pc_i, f_idx]), 4)
+        row["dominant_component"] = f"PC{int(np.argmax(np.abs(pca.components_[:, f_idx]))) + 1}"
+        loadings_rows.append(row)
+
+    loadings_bar = make_bar_chart(
+        "pca_pc1_loadings",
+        "Principal Component 1 (PC1) Feature Loadings",
+        [r["feature"] for r in loadings_rows],
+        [r["PC1"] for r in loadings_rows],
+        series_name="PC1 Loading",
+        horizontal=True,
+        color_by_sign=True,
+        subtitle=f"PC1 explains {exp_var[0]:.1f}% of variance",
+    )
+
+    comps_80 = next((i + 1 for i, c in enumerate(cum_var) if c >= 80.0), n_comp)
+    hm = [
+        VerifiedMetric(metric_id="pca_pc1_var", label="PC1 Variance Explained", value=exp_var[0], formatted=f"{exp_var[0]:.1f}%", classification=EvidentiaryClass.OBSERVED),
+        VerifiedMetric(metric_id="pca_top2_var", label="Top-2 Cumulative Variance", value=cum_var[min(1, len(cum_var) - 1)], formatted=f"{cum_var[min(1, len(cum_var) - 1)]:.1f}%", classification=EvidentiaryClass.OBSERVED),
+        VerifiedMetric(metric_id="pca_dims_80", label="Components for ≥80% Var", value=comps_80, formatted=f"{comps_80} of {len(features)}", classification=EvidentiaryClass.OBSERVED),
+    ]
+    applied_context["synthetic_usa_pca_profile"] = {
+        "schema": "isaac.synthetic_usa.pca_profile.v1",
+        "features": features,
+        "explained_variance_pct": exp_var,
+        "cumulative_variance_pct": cum_var,
+        "loadings": loadings_rows,
+        "factors": factor_interpretations,
+    }
+
+    res = AnalysisResult(
+        analysis_id=db.new_id("anl"),
+        project_id=ds["project_id"],
+        dataset_id=dataset_id,
+        title=f"PCA Factor & Dimensionality Analysis — {ds['name']}",
+        question=params.get("question", "Identify principal latent factors and feature loadings via PCA"),
+        category=QuestionCategory.DESCRIPTIVE,
+        classification=EvidentiaryClass.OBSERVED,
+        executive_summary=(
+            f"Decomposed {len(features)} standardized features across {len(sub):,} rows into {n_comp} orthogonal Principal Components. "
+            f"PC1 explains {exp_var[0]:.1f}% of variance ({factor_interpretations[0]['top_positive_drivers']}); "
+            f"{comps_80} component(s) capture ≥80% of total dataset information."
+        ),
+        headline_metrics=hm,
+        charts=[scree_chart, loadings_bar],
+        tables=[
+            TableData(table_id="pca_factors", title="Principal Component Factor Interpretation", columns=list(factor_interpretations[0].keys()), rows=factor_interpretations, total_rows=len(factor_interpretations)),
+            TableData(table_id="pca_loadings", title="Feature Loadings Matrix", columns=list(loadings_rows[0].keys()), rows=loadings_rows, total_rows=len(loadings_rows)),
+        ],
+        evidence_facts={m.metric_id: m for m in hm},
+        applied_context=applied_context,
+        business_implications=["Reveals orthogonal behavioral/economic dimensions and compresses redundant variables before clustering or SyntheticUSA audience matching."],
+        recommended_actions=[{"action": "Run Optimal-k Audience Clustering and export factor-weighted segment profiles to SyntheticUSA.", "priority": "High"}],
+        follow_up_questions=["Segment entities with optimal-k clustering", "Train a lookalike classifier on top segments"],
+        methodology=MethodologyLayer(
+            method_id="pca_factor_analysis",
+            method_name="Principal Component Analysis (PCA) & Factor Loadings",
+            category="Descriptive",
+            library="scikit-learn",
+            function_ref="backend.analytics.segmentation.run_pca_factor_analysis",
+            dataset_id=dataset_id,
+            dataset_name=ds["name"],
+            row_count_used=len(sub),
+            parameters={"feature_columns": features, "n_components": n_comp},
+            limitations=["PCA captures linear orthogonal variance; standardize skewed metrics before interpreting loadings."],
+            code_reference="backend/analytics/segmentation.py::run_pca_factor_analysis",
+            provenance_hash=compute_provenance_hash({"dataset_id": dataset_id, "method": "pca", "features": features}),
         ),
     )
     return persist_analysis_result(res)

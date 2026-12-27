@@ -704,6 +704,16 @@ def run_reach_frequency(dataset_id: str, params: dict[str, Any] | None = None) -
         if user_overlap is not None and float(user_overlap) > 1.0:
             user_overlap = float(user_overlap) / 100.0
 
+        # Priority 2: Automatically check for synced SyntheticUSA Census TAM denominator if none provided!
+        pop_source = "user_provided"
+        if user_pop is None and user_overlap is None:
+            from adapters.ecosystem import get_project_synthetic_usa_denominators
+
+            su_denoms = get_project_synthetic_usa_denominators(ds["project_id"])
+            if su_denoms and float(su_denoms.get("total_tam_pop", 0.0)) >= max_single_ch_reach:
+                user_pop = float(su_denoms["total_tam_pop"])
+                pop_source = "synthetic_usa_census_denominator"
+
         if len(grp_df) == 1:
             dedup_reach = gross_reach_sum
             dedup_method = "single_channel_observed"
@@ -722,8 +732,18 @@ def run_reach_frequency(dataset_id: str, params: dict[str, Any] | None = None) -
             for r_val in grp_df["reach"].values:
                 p_unreached *= max(0.0, 1.0 - float(r_val) / pop)
             dedup_reach = pop * (1.0 - p_unreached)
-            dedup_method = "sainsbury_independence_user_population"
-            assumptions.append(make_assumption("addressable_population", pop, "user_provided", "User-provided addressable population denominator (or Synthetic USA denominator) under statistical independence.", "Portfolio Deduplicated Reach & Frequency", editable=True, is_unsupported_behavioral=True))
+            dedup_method = "sainsbury_independence_synthetic_usa" if pop_source == "synthetic_usa_census_denominator" else "sainsbury_independence_user_population"
+            assumptions.append(
+                make_assumption(
+                    "addressable_population",
+                    pop,
+                    pop_source,
+                    "Synced SyntheticUSA Census ACS PUMS population denominator under statistical independence." if pop_source == "synthetic_usa_census_denominator" else "User-provided addressable population denominator under statistical independence.",
+                    "Portfolio Deduplicated Reach & Frequency",
+                    editable=True,
+                    is_unsupported_behavioral=True,
+                )
+            )
             cls = EvidentiaryClass.SIMULATED
         else:
             # Refuse to fabricate a 1.35x population! Report exact mathematical bounds [max_channel_reach, sum_channel_reach]
