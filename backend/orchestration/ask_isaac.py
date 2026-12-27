@@ -295,8 +295,26 @@ def _build_deterministic_steps(
     if any(tok in q_low for tok in ("fatigue", "wearout", "creative")) and "creative_fatigue_analysis" in eligible_ids:
         return [{"method_id": "creative_fatigue_analysis", "params": base_params, "purpose": "Measure creative CTR decay over flight tenure."}], new_ctx, "Selected Creative Fatigue Detection."
 
+    if any(tok in q_low for tok in ("reach curve", "reach saturation", "clean room reach", "marginal cost per reach")) and "clean_room_reach_curve" in eligible_ids:
+        return [{"method_id": "clean_room_reach_curve", "params": base_params, "purpose": "Calibrate empirical reach saturation curve and marginal cost per 1K reach."}], new_ctx, "Selected Clean-Room Reach Saturation Curve."
+
     if any(tok in q_low for tok in ("diminishing", "saturation", "response curve", "hill")) and "response_curve_fitting" in eligible_ids:
         return [{"method_id": "response_curve_fitting", "params": base_params, "purpose": "Estimate Hill/log/power saturation response curve."}], new_ctx, "Selected Saturation & Response Curve Estimation."
+
+    if any(tok in q_low for tok in ("bayesian mmm", "mcmc", "credible interval", "pymc")) and "bayesian_mmm" in eligible_ids:
+        return [{"method_id": "bayesian_mmm", "params": base_params, "purpose": "Run multi-chain Bayesian MCMC MMM with 90% credible intervals and R-hat diagnostics."}], new_ctx, "Selected Bayesian MCMC Marketing Mix Modeling."
+
+    if any(tok in q_low for tok in ("shap", "shapley", "xgboost", "lightgbm", "boosted")) and "shap_feature_attribution" in eligible_ids:
+        return [{"method_id": "shap_feature_attribution", "params": base_params, "purpose": "Train gradient-boosted ensembles and compute signed SHAP attributions."}], new_ctx, "Selected Boosted Trees & SHAP Explainability."
+
+    if any(tok in q_low for tok in ("double ml", "dml", "causal forest", "heterogeneous treatment", "cate")) and "causal_dml_hte" in eligible_ids:
+        return [{"method_id": "causal_dml_hte", "params": base_params, "purpose": "Estimate cross-fitted Double ML ATE and heterogeneous CATE uplift."}], new_ctx, "Selected Double ML & Causal Forest HTE."
+
+    if any(tok in q_low for tok in ("kaplan", "survival", "bg/nbd", "bgnbd", "p(alive)", "probabilistic clv")) and "survival_bgnbd_clv" in eligible_ids:
+        return [{"method_id": "survival_bgnbd_clv", "params": base_params, "purpose": "Fit Kaplan-Meier survival curve and BG/NBD probabilistic P(Alive) CLV."}], new_ctx, "Selected Kaplan-Meier Survival & BG/NBD CLV."
+
+    if any(tok in q_low for tok in ("power analysis", "power plan", "sample size", "mde", "minimum detectable", "how long should we run")) and "experiment_power_planner" in eligible_ids:
+        return [{"method_id": "experiment_power_planner", "params": base_params, "purpose": "Calibrate empirical A/B and Geo-Lift sample size, MDE, and test duration."}], new_ctx, "Selected Experiment Power & MDE Design Planner."
 
     if any(tok in q_low for tok in ("mmm", "marketing mix", "adstock")):
         if "mmm_adstock_saturation" in eligible_ids:

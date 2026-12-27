@@ -109,6 +109,9 @@ def predict_from_transferable_model(
         if ctype == "Sigmoid":
             z = max(-40.0, min(40.0, -p["k"] * (x - p["x0"])))
             return float(p["base"] + p["l_max"] / (1.0 + math.exp(z)))
+        if ctype == "Exponential Reach":
+            xp = max(x, 0.0)
+            return float(p["pop"] * (1.0 - math.exp(-p["k"] * (xp ** p["gamma"]))))
 
     if stype == "mmm_response_curves":
         total = float(model_payload.get("baseline_per_period", 0.0))

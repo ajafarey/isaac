@@ -5,7 +5,7 @@ from typing import Any, Callable
 
 from fastapi import HTTPException
 
-from backend.analytics import descriptive, diagnostic, marketing_science, predictive, regression, segmentation, timeseries
+from backend.analytics import advanced_science, descriptive, diagnostic, marketing_science, predictive, regression, segmentation, timeseries
 from backend.core.models import AgencyLevel, AnalysisResult
 from backend.core.numerical_verifier import verify_narrative_numbers
 from backend.core.permissions import permissions
@@ -34,17 +34,25 @@ METHOD_HANDLERS: dict[str, Callable[[str, dict[str, Any] | None], AnalysisResult
     "pca_factor_analysis": segmentation.run_pca_factor_analysis,
     "rfm_clv_analysis": segmentation.run_clv_retention,
     "mmm_adstock_saturation": marketing_science.run_mmm,
+    "bayesian_mmm": advanced_science.run_bayesian_mmm,
     "geolift_synthetic_control": marketing_science.run_geolift_synthetic_control,
     "ab_test_evaluation": marketing_science.run_ab_test,
     "did_causal_evaluation": marketing_science.run_did_or_propensity,
+    "causal_dml_hte": advanced_science.run_causal_dml_hte,
+    "shap_feature_attribution": advanced_science.run_shap_attribution,
+    "survival_bgnbd_clv": advanced_science.run_survival_bgnbd_clv,
+    "experiment_power_planner": advanced_science.run_experiment_power_planner,
     "reach_frequency_analysis": marketing_science.run_reach_frequency,
+    "clean_room_reach_curve": advanced_science.run_clean_room_reach_curve,
 }
 
-# Experimental methods require explicit user-specified design inputs (P0 #7) and must not silently substitute unrelated methods
+# Experimental & strict-granularity methods require explicit design inputs and must not silently substitute unrelated methods
 STRICT_PRECONDITION_METHODS = {
     "geolift_synthetic_control",
     "ab_test_evaluation",
     "did_causal_evaluation",
+    "causal_dml_hte",
+    "survival_bgnbd_clv",
 }
 
 

@@ -607,6 +607,13 @@ def run_equation_discovery(dataset_id: str, params: dict[str, Any] | None = None
 
     table_rows = [{k: d[k] for k in ("rank", "complexity", "train_r2", "val_r2", "holdout_r2", "holdout_rmse", "stability_pct", "equation")} for d in discovered]
     applied_context["selected_metric"] = target
+    import importlib.util as _ilu
+    pysr_available = _ilu.find_spec("pysr") is not None
+    applied_context["newton_science_metadata"] = {
+        "symbolic_engine": "pysr_available_builtin_pareto_search" if pysr_available else "builtin_symbolic_pareto_search",
+        "pysr_installed": pysr_available,
+        "pareto_frontier_count": len(discovered),
+    }
     res = AnalysisResult(
         analysis_id=db.new_id("anl"),
         project_id=ds["project_id"],

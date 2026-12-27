@@ -3,7 +3,7 @@
 **Repository:** `c:/Users/aounj/OneDrive/Documents/AJ1/isaac` (`https://github.com/ajafarey/isaac`, branch `main`)  
 **Live Cloud Run URL:** `https://isaac-702560579217.us-east1.run.app` (GCP Project: `media-suite-518602` | Region: `us-east1` | GCS Bucket: `media-suite-ajafarey` mounted at `/app/data`)  
 **Local Server URL (when running):** `http://127.0.0.1:8010` (LAN: `http://<local-ip>:8010`)  
-**Last Verified:** 2026-12-27 (**36/36** `pytest` passing | `tsc -b && vite build` clean | Live **`gemini-3.8-flash`** verified | Priorities 1, 2 & 3 Complete)
+**Last Verified:** 2026-12-27 (**41/41** `pytest` passing | `tsc -b && vite build` clean | Live **`gemini-3.8-flash`** verified | Priorities 1, 2, 3 & 4 Complete)
 
 ---
 
@@ -62,8 +62,11 @@
 - **Capabilities Verified (`tests/test_priority3_connectors.py` — 4/4 PASSED):** All 17 platforms + public API metric catalogs, governed read-only SQL pushdown (blocks DDL/DML & stacked queries), zero-secret SQLite config guard, mocked live BigQuery/Meta/Klaviyo HTTP syncs, cross-project `403` isolation, and end-to-end Meta + Klaviyo + Shopify sync → Priority 1 Engineer unification with 0% inflation.
 - **Director Review Artifact:** `priority_3_connectors_review.md`
 
-### Priority 4 — Advanced Marketing Science (Progressive, Compatible with Newton)
-- Optional isolated containers/extras: Bayesian MCMC MMM (`pymc-marketing` / `meridian`), `PySR` symbolic regression, `XGBoost` / `LightGBM` + SHAP, Causal Forests / DoubleML (`econml` / `doubleml`), survival/BG-NBD CLV, clean-room reach curves, experiment power planner.
+### Priority 4 — Advanced Marketing Science (Progressive, Compatible with Newton) — COMPLETED & VERIFIED (2026-12-27)
+- **Delivered:** `backend/analytics/advanced_science.py` adding 6 new registered methodologies (bringing Isaac to **31 methodologies**): `bayesian_mmm` (multi-chain MCMC with 90% credible intervals, R-hat/ESS, experiment calibration priors & Scenario Lab transfer), `causal_dml_hte` (5-fold cross-fitted Chernozhukov DML ATE + R-Learner Causal Forest CATE + propensity overlap check), `shap_feature_attribution` (Boosted Trees + exact efficiency-preserving signed SHAP & local Waterfall), `survival_bgnbd_clv` (Kaplan-Meier Greenwood 95% CI + BG/NBD probabilistic P(Alive) & future CLV), `experiment_power_planner` (empirical MDE & sample/duration planner), and `clean_room_reach_curve` (concave reach saturation transferable to Scenario Lab via `Exponential Reach`).
+- **Newton Research Compatibility:** Upgraded `build_validation_package` (`backend/reporting/exporter.py`) to include `advanced_science_metadata` (MCMC convergence, calibration priors, DML positivity, SHAP efficiency error, BG/NBD parameters, PySR availability).
+- **Capabilities Verified (`tests/test_priority4_advanced_science.py` — 5/5 PASSED):** Ground-truth Bayesian MMM + calibration + Scenario Lab transfer, confounded DML ATE + CATE moderation recovery, exact Shapley additivity (`<1e-4`) + signed directions, strict `400` precondition rejections (missing treatment / aggregate CLV), monotonic KM curve & Power Planner, exact reach curve recovery (`R² > 0.99`), and Ask Isaac NL routing.
+- **Director Review Artifact:** `priority_4_advanced_science_review.md`
 
 ### Priority 5 — Enterprise Hardening & Backlog
 - WPP SSO/IAP identity header passthrough & RBAC, Cloud SQL PostgreSQL (for multi-instance autoscaling), scheduled L2–L5 monitoring/actions, direct native PDF export, Visual Node Canvas (Engineer & Blueprints), and refreshed Director audit bundle when needed.
@@ -94,7 +97,7 @@ Set-Location "c:\Users\aounj\OneDrive\Documents\AJ1\isaac"
 Set-Location "c:\Users\aounj\OneDrive\Documents\AJ1\isaac"
 .\.venv\Scripts\python.exe -m pytest -v
 ```
-- Expected result: **36 passed** in ~95 seconds.
+- Expected result: **41 passed** in ~60 seconds.
 
 ### Step 4 — Rebuild Frontend (only needed after editing `frontend/src/*`)
 ```powershell

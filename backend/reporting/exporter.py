@@ -164,6 +164,7 @@ def build_validation_package(analysis_id: str, active_project_id: str | None = N
             "quality_checks": meth.get("quality_checks", []),
             "numerical_verification": res.get("numerical_verification", {}),
             "warnings": res.get("warnings", []),
+            "advanced_science_metadata": (res.get("applied_context") or {}).get("newton_science_metadata", {}),
         },
         "verified_results": {
             "executive_summary": res["executive_summary"],

@@ -512,3 +512,123 @@ methodologies:
     limitations: ["Optimization accuracy depends on the validity of underlying response curves or assumptions."]
     alternatives: []
     follow_up_methods: []
+
+  bayesian_mmm:
+    name: "Bayesian MCMC Marketing Mix Modeling"
+    category: "Evaluative"
+    business_questions: ["q_diminishing_returns", "q_what_if_cut_reallocate", "q_channel_drivers"]
+    library: "numpy + scipy MCMC (+ optional pymc-marketing)"
+    function: "backend.analytics.advanced_science.run_bayesian_mmm"
+    required_inputs: ["date_column", "target_column", "channel_spend_columns"]
+    optional_inputs: ["calibration_priors", "n_chains", "n_draws"]
+    data_requirements: { min_rows: 20, requires_date: true, min_numeric: 2 }
+    preconditions: ["Time-series dataset with >= 20 periods and >= 2 channel spend streams"]
+    parameters:
+      n_chains: { type: "int", default: 2, min: 2, max: 4 }
+      n_draws: { type: "int", default: 450, min: 150, max: 2000 }
+    validation: ["check_mcmc_rhat", "check_chronological_holdout"]
+    outputs: ["posterior_roas_credible_intervals", "marginal_roas", "adstock_half_life", "r_hat_ess", "transferable_model"]
+    visualizations: ["line", "bar"]
+    interpretation: "Estimates full Bayesian posterior distributions and 90% credible intervals for channel ROAS, adstock carryover, and Hill saturation with optional experiment calibration priors."
+    limitations: ["Observational MMM requires experiment calibration priors to eliminate unmeasured confounding."]
+    alternatives: ["mmm_adstock_saturation"]
+    follow_up_methods: ["budget_optimization", "experiment_power_planner"]
+
+  causal_dml_hte:
+    name: "Double Machine Learning (ATE) & Causal Forest (CATE)"
+    category: "Evaluative"
+    business_questions: ["q_experiment_evaluation", "q_channel_drivers"]
+    library: "scikit-learn + scipy (+ optional econml/doubleml)"
+    function: "backend.analytics.advanced_science.run_causal_dml_hte"
+    required_inputs: ["treatment_column", "target_column", "covariate_columns"]
+    optional_inputs: []
+    data_requirements: { min_rows: 40, min_numeric: 2 }
+    preconditions: ["Explicit treatment column, numeric outcome, >= 1 confounding covariate, >= 40 rows"]
+    parameters: {}
+    validation: ["check_propensity_overlap", "check_crossfitting"]
+    outputs: ["ate_with_ci", "cate_uplift_quartiles", "heterogeneity_moderators"]
+    visualizations: ["bar"]
+    interpretation: "Uses 5-fold cross-fitted Robinson orthogonalization (Chernozhukov DML) for ATE and R-Learner Causal Forest for segment-level heterogeneous treatment effects."
+    limitations: ["Assumes conditional unconfoundedness (no unmeasured confounders); validate high-uplift segments experimentally."]
+    alternatives: ["did_causal_evaluation"]
+    follow_up_methods: ["experiment_power_planner"]
+
+  shap_feature_attribution:
+    name: "Boosted Trees & SHAP Explainability"
+    category: "Diagnostic"
+    business_questions: ["q_channel_drivers", "q_propensity_conversion_ml"]
+    library: "scikit-learn (+ optional xgboost/lightgbm/shap)"
+    function: "backend.analytics.advanced_science.run_shap_attribution"
+    required_inputs: ["target_column", "feature_columns"]
+    optional_inputs: []
+    data_requirements: { min_rows: 30, min_numeric: 3 }
+    preconditions: ["Numeric target and >= 2 non-leakage numeric predictors, >= 30 rows"]
+    parameters: {}
+    validation: ["check_shap_additivity", "check_beats_baseline"]
+    outputs: ["global_signed_shap", "local_waterfall", "boosted_leaderboard"]
+    visualizations: ["bar"]
+    interpretation: "Benchmarks gradient-boosted ensembles vs baseline and decomposes predictions into exact efficiency-preserving signed SHAP contributions."
+    limitations: ["Measures predictive attribution rather than causal intervention uplift."]
+    alternatives: ["ml_regression_forecast"]
+    follow_up_methods: ["equation_discovery", "causal_dml_hte"]
+
+  survival_bgnbd_clv:
+    name: "Kaplan-Meier Survival & BG/NBD Probabilistic CLV"
+    category: "Predictive"
+    business_questions: ["q_customer_ltv_churn"]
+    library: "scipy.optimize + scipy.special"
+    function: "backend.analytics.advanced_science.run_survival_bgnbd_clv"
+    required_inputs: ["customer_column", "date_column", "revenue_column"]
+    optional_inputs: ["horizon_days"]
+    data_requirements: { min_rows: 30, requires_date: true }
+    preconditions: ["Customer-level transaction history with customer_id, date, and revenue (>= 15 distinct customers)"]
+    parameters:
+      horizon_days: { type: "int", default: 180, min: 30, max: 730 }
+    validation: ["check_customer_granularity"]
+    outputs: ["km_survival_curve", "p_alive_tiers", "future_clv_forecast", "vip_churn_watchlist"]
+    visualizations: ["line", "bar"]
+    interpretation: "Fits Kaplan-Meier survival curves (95% Greenwood CI) and Fader-Hardie-Lee BG/NBD probabilistic P(Alive) & future transaction CLV."
+    limitations: ["Requires individual customer transaction logs; never estimated from aggregate campaign totals."]
+    alternatives: ["rfm_clv_analysis"]
+    follow_up_methods: ["audience_clustering"]
+
+  experiment_power_planner:
+    name: "Experiment Power, MDE & Duration Planner"
+    category: "Prescriptive"
+    business_questions: ["q_experiment_evaluation"]
+    library: "scipy.stats + numpy"
+    function: "backend.analytics.advanced_science.run_experiment_power_planner"
+    required_inputs: ["target_column"]
+    optional_inputs: ["target_mde_pct", "power", "alpha", "treatment_share"]
+    data_requirements: { min_rows: 10, min_numeric: 1 }
+    preconditions: ["Positive numeric KPI series with >= 10 observations"]
+    parameters:
+      target_mde_pct: { type: "float", default: 10.0, min: 1.0, max: 50.0 }
+      power: { type: "float", default: 0.80, min: 0.70, max: 0.99 }
+      alpha: { type: "float", default: 0.05, min: 0.01, max: 0.20 }
+    validation: ["check_empirical_variance"]
+    outputs: ["mde_power_curve", "required_sample_size", "estimated_test_weeks"]
+    visualizations: ["line"]
+    interpretation: "Calibrates exact required sample size and test duration across MDE targets using empirical variance from your own historical dataset."
+    limitations: ["Assumes independent observations; clustered/geo designs benefit from CUPED or synthetic control variance reduction."]
+    alternatives: []
+    follow_up_methods: ["ab_test_evaluation", "geolift_synthetic_control"]
+
+  clean_room_reach_curve:
+    name: "Clean-Room Empirical Reach Saturation Curve"
+    category: "Prescriptive"
+    business_questions: ["q_reach_frequency", "q_diminishing_returns"]
+    library: "scipy.optimize + numpy"
+    function: "backend.analytics.advanced_science.run_clean_room_reach_curve"
+    required_inputs: ["spend_column", "reach_column"]
+    optional_inputs: ["addressable_population"]
+    data_requirements: { min_rows: 6, min_numeric: 2 }
+    preconditions: ["At least 6 positive (spend, reach) observations"]
+    parameters: {}
+    validation: ["check_reach_asymptote"]
+    outputs: ["reach_saturation_curve", "marginal_cost_per_1k_reach", "transferable_model"]
+    visualizations: ["scatter"]
+    interpretation: "Fits a concave exponential reach curve R(S) = P*(1 - exp(-k*S^g)) anchored to observed/clean-room reach or synced SyntheticUSA Census TAM."
+    limitations: ["Extrapolation above observed maximum spend relies on the exponential saturation asymptote."]
+    alternatives: ["reach_frequency_analysis"]
+    follow_up_methods: ["budget_optimization"]

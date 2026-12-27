@@ -37,6 +37,10 @@ export const AnalysisStudioPage: React.FC<AnalysisStudioPageProps> = ({
   const [horizon, setHorizon] = useState<number>(12);
   const [nClusters, setNClusters] = useState<number>(4);
   const [clusterAlgo, setClusterAlgo] = useState<string>("kmeans");
+  const [treatmentCol, setTreatmentCol] = useState<string>("");
+  const [targetMdePct, setTargetMdePct] = useState<number>(10);
+  const [powerTarget, setPowerTarget] = useState<number>(0.8);
+  const [clvHorizonDays, setClvHorizonDays] = useState<number>(180);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +84,16 @@ export const AnalysisStudioPage: React.FC<AnalysisStudioPageProps> = ({
       if (mId === "audience_clustering") {
         baseParams.n_clusters = nClusters;
         baseParams.algorithm = clusterAlgo;
+      }
+      if (mId === "causal_dml_hte" || mId === "ab_test_evaluation" || mId === "did_causal_evaluation") {
+        if (treatmentCol) baseParams.treatment_column = treatmentCol;
+      }
+      if (mId === "experiment_power_planner") {
+        baseParams.target_mde_pct = targetMdePct;
+        baseParams.power = powerTarget;
+      }
+      if (mId === "survival_bgnbd_clv") {
+        baseParams.horizon_days = clvHorizonDays;
       }
       const res = await api.runAnalysis(activeDatasetId, mId, { ...baseParams, ...(overrideParams || {}) });
       setResult(res);
@@ -253,6 +267,41 @@ export const AnalysisStudioPage: React.FC<AnalysisStudioPageProps> = ({
                   <label className="block text-[11px] text-slate-600 mb-1">Clusters (k)</label>
                   <input type="number" min={2} max={10} value={nClusters} onChange={(e) => setNClusters(Number(e.target.value))} className="w-full px-2 py-1.5 border border-slate-300 rounded" />
                 </div>
+              </div>
+            )}
+
+            {(methodId === "causal_dml_hte" || methodId === "ab_test_evaluation" || methodId === "did_causal_evaluation") && (
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">Treatment Column (Required)</label>
+                <select value={treatmentCol} onChange={(e) => setTreatmentCol(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                  <option value="">Select treatment column...</option>
+                  {(dsDetail?.profile?.columns || []).map((c: any) => (
+                    <option key={c.name} value={c.name}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {methodId === "experiment_power_planner" && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Target MDE (%)</label>
+                  <input type="number" min={1} max={50} step={1} value={targetMdePct} onChange={(e) => setTargetMdePct(Number(e.target.value))} className="w-full px-2 py-1.5 border border-slate-300 rounded" />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">Statistical Power</label>
+                  <select value={powerTarget} onChange={(e) => setPowerTarget(Number(e.target.value))} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                    <option value={0.8}>80% (Standard)</option>
+                    <option value={0.9}>90% (High Rigor)</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {methodId === "survival_bgnbd_clv" && (
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">Prediction Horizon (Days)</label>
+                <input type="number" min={30} max={730} step={30} value={clvHorizonDays} onChange={(e) => setClvHorizonDays(Number(e.target.value))} className="w-full px-2 py-1.5 border border-slate-300 rounded" />
               </div>
             )}
           </div>
