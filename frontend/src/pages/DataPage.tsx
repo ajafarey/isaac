@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, Check, Cloud, Database, GitMerge, Search, Trash2, Upload } from "lucide-react";
 import { ConnectorsPanel } from "../components/ConnectorsPanel";
+import { CanvasEdge, CanvasNode, VisualNodeCanvas } from "../components/VisualNodeCanvas";
 import { api } from "../services/api";
 
 interface DataPageProps {
@@ -923,6 +924,75 @@ export const DataPage: React.FC<DataPageProps> = ({
                           </div>
                         ))}
                       </div>
+
+                      {/* Priority 5: Interactive Visual DAG Node Canvas for Engineer Pipeline */}
+                      {(() => {
+                        const baseDs = datasets.find((d) => d.id === engSpec.base_dataset_id);
+                        const nodes: CanvasNode[] = [
+                          {
+                            id: "base",
+                            label: baseDs?.name || engSpec.base_dataset_id,
+                            subtitle: `Base Table · ${engSpec.target_date_grain || "native"} grain`,
+                            kind: "source",
+                            x: 16,
+                            y: 24,
+                            meta: { role: "Base Dataset", rows: baseDs?.row_count ?? "—", grain: engSpec.target_date_grain || "native" },
+                          },
+                        ];
+                        const edges: CanvasEdge[] = [];
+                        let prevNode = "base";
+                        (engSpec.steps || []).forEach((st: any, i: number) => {
+                          const rDs = datasets.find((d) => d.id === st.right_dataset_id);
+                          const srcId = `src_${i}`;
+                          const jId = `join_${i}`;
+                          const auditStep = engAudit?.step_audits?.[i];
+                          nodes.push({
+                            id: srcId,
+                            label: rDs?.name || st.right_dataset_id,
+                            subtitle: `Right Source · ${st.normalize_keys || "exact"}`,
+                            kind: "source",
+                            x: 16,
+                            y: 112 + i * 86,
+                            meta: { keys: (st.right_keys || []).join(", "), prefix: st.column_prefix || "(none)" },
+                          });
+                          nodes.push({
+                            id: jId,
+                            label: `Step ${i + 1}: ${(st.join_type || "left").toUpperCase()} JOIN`,
+                            subtitle: `${(st.left_keys || []).join("+")} = ${(st.right_keys || []).join("+")}`,
+                            kind: auditStep?.has_inflation_risk ? "warning" : "join",
+                            x: 245 + i * 215,
+                            y: 66 + (i % 2) * 32,
+                            meta: {
+                              pre_aggregate: st.aggregate_before_join ? "Enabled" : "Disabled",
+                              cardinality: auditStep?.cardinality || "Pending Audit",
+                              match_rate: auditStep ? `${auditStep.match_rate_pct}%` : "Pending",
+                            },
+                          });
+                          edges.push({ from: prevNode, to: jId, label: i === 0 ? "Base" : `Step ${i}` });
+                          edges.push({ from: srcId, to: jId, label: st.aggregate_before_join ? "Pre-Agg" : "Raw" });
+                          prevNode = jId;
+                        });
+                        nodes.push({
+                          id: "out",
+                          label: engOutputName || "Unified Output Dataset",
+                          subtitle: engAudit ? `${engAudit.final_rows?.toLocaleString()} rows · ${engAudit.has_inflation_risk ? "Risk" : "0% Inflation"}` : "Ready to Materialize",
+                          kind: engAudit?.has_inflation_risk ? "warning" : "output",
+                          x: 245 + (engSpec.steps?.length || 1) * 215,
+                          y: 72,
+                          meta: {
+                            status: engAudit ? (engAudit.has_inflation_risk ? "Inflation Warning" : "Verified Safe") : "Preview Pending",
+                          },
+                        });
+                        edges.push({ from: prevNode, to: "out", label: "Output" });
+                        return (
+                          <VisualNodeCanvas
+                            title="Engineer Visual Node Canvas (DAG)"
+                            nodes={nodes}
+                            edges={edges}
+                            height={Math.max(250, 120 + (engSpec.steps?.length || 1) * 90)}
+                          />
+                        );
+                      })()}
 
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <input

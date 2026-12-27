@@ -57,6 +57,9 @@ warehouses = [
     "databricks-sql-connector>=3.5.0",
     "google-cloud-bigquery>=3.25.0",
 ]
+enterprise = [
+    "psycopg[binary]>=3.2.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["."]

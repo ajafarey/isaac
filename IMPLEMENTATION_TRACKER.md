@@ -3,7 +3,7 @@
 **Repository:** `c:/Users/aounj/OneDrive/Documents/AJ1/isaac` (`https://github.com/ajafarey/isaac`, branch `main`)  
 **Live Cloud Run URL:** `https://isaac-702560579217.us-east1.run.app` (GCP Project: `media-suite-518602` | Region: `us-east1` | GCS Bucket: `media-suite-ajafarey` mounted at `/app/data`)  
 **Local Server URL (when running):** `http://127.0.0.1:8010` (LAN: `http://<local-ip>:8010`)  
-**Last Verified:** 2026-12-27 (**41/41** `pytest` passing | `tsc -b && vite build` clean | Live **`gemini-3.8-flash`** verified | Priorities 1, 2, 3 & 4 Complete)
+**Last Verified:** 2026-12-27 (**45/45** `pytest` passing | `tsc -b && vite build` clean | Live **`gemini-3.8-flash`** verified | ALL 5 Priorities Complete)
 
 ---
 
@@ -68,8 +68,10 @@
 - **Capabilities Verified (`tests/test_priority4_advanced_science.py` — 5/5 PASSED):** Ground-truth Bayesian MMM + calibration + Scenario Lab transfer, confounded DML ATE + CATE moderation recovery, exact Shapley additivity (`<1e-4`) + signed directions, strict `400` precondition rejections (missing treatment / aggregate CLV), monotonic KM curve & Power Planner, exact reach curve recovery (`R² > 0.99`), and Ask Isaac NL routing.
 - **Director Review Artifact:** `priority_4_advanced_science_review.md`
 
-### Priority 5 — Enterprise Hardening & Backlog
-- WPP SSO/IAP identity header passthrough & RBAC, Cloud SQL PostgreSQL (for multi-instance autoscaling), scheduled L2–L5 monitoring/actions, direct native PDF export, Visual Node Canvas (Engineer & Blueprints), and refreshed Director audit bundle when needed.
+### Priority 5 — Enterprise Hardening & Backlog — COMPLETED & VERIFIED (2026-12-27)
+- **Delivered:** WPP SSO / Google Cloud IAP identity passthrough & 4-tier RBAC (`backend/core/auth.py`, `GET /api/v1/auth/me`), Cloud SQL PostgreSQL metadata adapter (`ISAAC_DATABASE_URL`, `translate_sqlite_to_postgres_sql`, `[enterprise]` extra in `pyproject.toml`), permissioned L2–L5 Scheduled Monitoring & Autonomous Discovery Runner (`backend/core/scheduler.py`, `scheduled_jobs`/`scheduled_job_runs`, live revocation enforcement), pure-Python Direct Native PDF 1.4 Report Exporter (`backend/reporting/pdf_exporter.py`, `POST /api/v1/reports/export/pdf`), and interactive drag-and-drop **Visual Node Canvas** (`frontend/src/components/VisualNodeCanvas.tsx`) integrated into Engineer & Blueprints.
+- **Capabilities Verified (`tests/test_priority5_enterprise.py` — 4/4 PASSED):** Google IAP/SSO RBAC resolution & enforcement, PostgreSQL bind translation & `/health` storage telemetry, L3 schedule RBAC/grant/alerting/immediate-revocation blocking, and valid `%PDF-1.4` native PDF output with project isolation.
+- **Director Review Artifact:** `priority_5_enterprise_review.md`
 
 ---
 
@@ -97,7 +99,7 @@ Set-Location "c:\Users\aounj\OneDrive\Documents\AJ1\isaac"
 Set-Location "c:\Users\aounj\OneDrive\Documents\AJ1\isaac"
 .\.venv\Scripts\python.exe -m pytest -v
 ```
-- Expected result: **41 passed** in ~60 seconds.
+- Expected result: **45 passed** in ~60 seconds.
 
 ### Step 4 — Rebuild Frontend (only needed after editing `frontend/src/*`)
 ```powershell

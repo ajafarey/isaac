@@ -158,10 +158,26 @@ export const ReportsAndHistoryPage: React.FC<ReportsAndHistoryPageProps> = ({
             </button>
             <button
               type="button"
+              disabled={selectedIds.length === 0}
+              onClick={() =>
+                api.exportPdf({
+                  analysis_ids: selectedIds,
+                  title: reportTitle,
+                  audience,
+                  commentary,
+                  primary_hex: primaryHex.replace("#", ""),
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-700 text-white font-medium rounded hover:bg-rose-800 disabled:opacity-40"
+            >
+              <FileText className="w-3.5 h-3.5" /> Export Native PDF (.pdf)
+            </button>
+            <button
+              type="button"
               onClick={() => window.print()}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 text-slate-700 font-medium rounded hover:bg-slate-50"
             >
-              <Printer className="w-3.5 h-3.5" /> Print / Save PDF
+              <Printer className="w-3.5 h-3.5" /> Print View
             </button>
             <span className="text-slate-500 ml-auto">{selectedIds.length} investigation(s) selected</span>
           </div>

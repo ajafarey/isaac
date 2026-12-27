@@ -163,6 +163,14 @@ export const AnalysisResultView: React.FC<AnalysisResultViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => api.exportPdf({ analysis_ids: [result.analysis_id], title: result.title, audience: "Executive" })}
+              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs text-slate-700 rounded border border-slate-200 hover:bg-slate-50"
+              title="Export Native PDF (.pdf)"
+            >
+              <FileText className="w-3.5 h-3.5 text-rose-700" /> PDF
+            </button>
+            <button
+              type="button"
               onClick={() => api.exportValidationPackage(result.analysis_id)}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-700 rounded border border-slate-200 hover:bg-slate-50"
               title="Export Newton-compatible Validation Package"

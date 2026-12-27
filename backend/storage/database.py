@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -10,6 +12,50 @@ from typing import Any, Iterator
 
 from backend.core.config import settings
 from backend.core.models import utc_now_iso
+
+
+def translate_sqlite_to_postgres_sql(sql: str) -> str:
+    """Translate SQLite '?' positional bind parameters to PostgreSQL '%s' safely outside string literals."""
+    out: list[str] = []
+    in_single = False
+    for ch in sql:
+        if ch == "'":
+            in_single = not in_single
+            out.append(ch)
+        elif ch == "?" and not in_single:
+            out.append("%s")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+class _PostgresConnectionProxy:
+    """Thin DB-API wrapper giving psycopg/psycopg2 connections identical .execute(sql, params) ergonomics to sqlite3.Connection."""
+
+    def __init__(self, raw_conn: Any) -> None:
+        self._conn = raw_conn
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Any:
+        pg_sql = translate_sqlite_to_postgres_sql(sql)
+        cur = self._conn.cursor()
+        cur.execute(pg_sql, params or None)
+        return cur
+
+    def executescript(self, script: str) -> None:
+        for stmt in [s.strip() for s in script.split(";") if s.strip()]:
+            if stmt.upper().startswith("PRAGMA "):
+                continue
+            cur = self._conn.cursor()
+            cur.execute(stmt)
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        self._conn.close()
 
 
 SCHEMA_SQL = """
@@ -252,21 +298,78 @@ CREATE TABLE IF NOT EXISTS connector_sync_runs (
     completed_at TEXT NOT NULL,
     FOREIGN KEY (connection_id) REFERENCES data_connections(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    job_type TEXT NOT NULL,
+    agency_level TEXT NOT NULL,
+    schedule_cron TEXT NOT NULL DEFAULT '0 8 * * 1',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    created_by TEXT NOT NULL DEFAULT 'local_user',
+    last_run_at TEXT,
+    last_status TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_job_runs (
+    id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    agency_level TEXT NOT NULL,
+    status TEXT NOT NULL,
+    analysis_id TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    alerts_json TEXT NOT NULL DEFAULT '[]',
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    FOREIGN KEY (job_id) REFERENCES scheduled_jobs(id) ON DELETE CASCADE
+);
 """
 
 
 class MetadataDB:
-    def __init__(self, db_path: Path | None = None) -> None:
+    def __init__(self, db_path: Path | None = None, database_url: str | None = None) -> None:
+        self.database_url = (database_url or os.getenv("ISAAC_DATABASE_URL") or "").strip()
+        self.backend_kind = "postgresql" if self.database_url.startswith(("postgres://", "postgresql://")) else "sqlite"
         self.db_path = db_path or settings.db_path
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.backend_kind == "sqlite":
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
         self._seed_defaults()
 
+    def get_backend_info(self) -> dict[str, Any]:
+        return {
+            "metadata_backend": self.backend_kind,
+            "storage_mode": settings.storage_mode,
+            "postgres_adapter_ready": True,
+            "multi_instance_safe": self.backend_kind == "postgresql",
+        }
+
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON;")
+    def connect(self) -> Iterator[Any]:
+        if self.backend_kind == "postgresql":
+            raw_conn = None
+            try:
+                import psycopg  # type: ignore
+                from psycopg.rows import dict_row  # type: ignore
+
+                raw_conn = psycopg.connect(self.database_url, row_factory=dict_row)
+            except ImportError:
+                import psycopg2  # type: ignore
+                from psycopg2.extras import RealDictCursor  # type: ignore
+
+                raw_conn = psycopg2.connect(self.database_url, cursor_factory=RealDictCursor)
+            conn = _PostgresConnectionProxy(raw_conn)
+        else:
+            conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON;")
         try:
             yield conn
             conn.commit()
@@ -278,22 +381,24 @@ class MetadataDB:
 
     def _init_schema(self) -> None:
         with self.connect() as conn:
-            if settings.storage_mode == "gcs_mount":
-                # Cloud Run GCS FUSE volumes do not support WAL -shm shared memory locks; use DELETE journal mode
-                conn.execute("PRAGMA journal_mode=DELETE;")
-                conn.execute("PRAGMA synchronous=NORMAL;")
-            else:
-                conn.execute("PRAGMA journal_mode=WAL;")
+            if self.backend_kind == "sqlite":
+                if settings.storage_mode == "gcs_mount":
+                    # Cloud Run GCS FUSE volumes do not support WAL -shm shared memory locks; use DELETE journal mode
+                    conn.execute("PRAGMA journal_mode=DELETE;")
+                    conn.execute("PRAGMA synchronous=NORMAL;")
+                else:
+                    conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(SCHEMA_SQL)
-            # Safe schema migration for existing SQLite databases
-            cols = [r["name"] for r in conn.execute("PRAGMA table_info(conversations)").fetchall()]
-            if "session_context_json" not in cols:
-                conn.execute("ALTER TABLE conversations ADD COLUMN session_context_json TEXT NOT NULL DEFAULT '{}'")
-            bp_cols = [r["name"] for r in conn.execute("PRAGMA table_info(blueprint_runs)").fetchall()]
-            if "params_json" not in bp_cols:
-                conn.execute("ALTER TABLE blueprint_runs ADD COLUMN params_json TEXT NOT NULL DEFAULT '{}'")
-            if "metrics_summary_json" not in bp_cols:
-                conn.execute("ALTER TABLE blueprint_runs ADD COLUMN metrics_summary_json TEXT NOT NULL DEFAULT '{}'")
+            if self.backend_kind == "sqlite":
+                # Safe schema migration for existing SQLite databases
+                cols = [r["name"] for r in conn.execute("PRAGMA table_info(conversations)").fetchall()]
+                if "session_context_json" not in cols:
+                    conn.execute("ALTER TABLE conversations ADD COLUMN session_context_json TEXT NOT NULL DEFAULT '{}'")
+                bp_cols = [r["name"] for r in conn.execute("PRAGMA table_info(blueprint_runs)").fetchall()]
+                if "params_json" not in bp_cols:
+                    conn.execute("ALTER TABLE blueprint_runs ADD COLUMN params_json TEXT NOT NULL DEFAULT '{}'")
+                if "metrics_summary_json" not in bp_cols:
+                    conn.execute("ALTER TABLE blueprint_runs ADD COLUMN metrics_summary_json TEXT NOT NULL DEFAULT '{}'")
 
     def _seed_defaults(self) -> None:
         now = utc_now_iso()

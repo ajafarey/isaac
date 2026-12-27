@@ -29,6 +29,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
   const [suMsg, setSuMsg] = useState<string | null>(null);
   const [suErr, setSuErr] = useState<string | null>(null);
   const [kpis, setKpis] = useState<any[]>([]);
+  // Priority 5: Enterprise Identity / RBAC & Permissioned Scheduled Monitors
+  const [identity, setIdentity] = useState<any>(null);
+  const [healthInfo, setHealthInfo] = useState<any>(null);
+  const [schedJobs, setSchedJobs] = useState<any[]>([]);
+  const [schedRuns, setSchedRuns] = useState<any[]>([]);
+  const [datasets, setDatasets] = useState<any[]>([]);
+  const [schedDsId, setSchedDsId] = useState<string>("");
+  const [schedType, setSchedType] = useState<string>("kpi_anomaly_monitor");
+  const [schedCron, setSchedCron] = useState<string>("0 8 * * 1");
+  const [schedName, setSchedName] = useState<string>("");
+  const [schedMsg, setSchedMsg] = useState<string | null>(null);
+  const [schedErr, setSchedErr] = useState<string | null>(null);
 
   // New permission grant form (L2-L5)
   const [grantLevel, setGrantLevel] = useState("L2");
@@ -43,7 +55,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
   const [kpiFormula, setKpiFormula] = useState("(SUM(revenue) - SUM(spend)) / SUM(spend)");
 
   const loadAll = async () => {
-    const [l, mRes, g, au, ad, kp, suD] = await Promise.all([
+    const [l, mRes, g, au, ad, kp, suD, me, hlth, sJobs, sRuns, dss] = await Promise.all([
       api.getLlmSettings(),
       api.getLlmModels().catch(() => ({ models: [] })),
       api.listPermissions(projectId),
@@ -51,6 +63,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
       api.listAdapters(),
       api.getKpis(projectId),
       api.syntheticUsaDenominators(projectId).catch(() => ({ denominators: null })),
+      api.authMe().catch(() => null),
+      api.health().catch(() => null),
+      api.listScheduledJobs(projectId).catch(() => []),
+      api.listScheduledRuns(projectId).catch(() => []),
+      api.listDatasets(projectId).catch(() => []),
     ]);
     setLlm({ ...l });
     if (mRes?.models?.length) setLlmModels(mRes.models);
@@ -59,6 +76,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
     setAdapters(ad);
     setKpis(kp.custom_kpis || []);
     setSuDenoms(suD?.denominators || null);
+    setIdentity(me);
+    setHealthInfo(hlth);
+    setSchedJobs(sJobs);
+    setSchedRuns(sRuns);
+    setDatasets(dss);
+    if (!schedDsId && dss.length) setSchedDsId(dss[0].id);
   };
 
   useEffect(() => {
@@ -107,11 +130,28 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
 
   return (
     <div className="space-y-5">
-      <div className="border-b border-slate-200 pb-3">
-        <h2 className="text-lg font-semibold text-[#0F2942]">Settings, Permissions (L0–L5) & Integrations</h2>
-        <p className="text-xs text-slate-600">
-          Configure provider-independent LLM orchestration, backend-enforced agency permissions, custom KPIs, and ecosystem adapters.
-        </p>
+      <div className="border-b border-slate-200 pb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-semibold text-[#0F2942]">Settings, Permissions (L0–L5) & Integrations</h2>
+          <p className="text-xs text-slate-600">
+            Configure provider-independent LLM orchestration, enterprise SSO/RBAC, scheduled monitoring, custom KPIs, and ecosystem adapters.
+          </p>
+        </div>
+        {identity && (
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="px-2 py-1 rounded bg-slate-100 border border-slate-200 text-slate-700">
+              Identity: <strong className="text-[#0F2942]">{identity.email}</strong> ({identity.auth_source})
+            </span>
+            <span className="px-2 py-1 rounded bg-blue-50 border border-blue-200 text-blue-900 font-semibold uppercase">
+              RBAC: {identity.role}
+            </span>
+            {healthInfo?.storage && (
+              <span className="px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-900">
+                Metadata DB: <strong>{healthInfo.storage.metadata_backend}</strong>
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Section 1: Permissioned Agency Matrix (§8) */}
@@ -402,6 +442,119 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ projectId }) => {
             </table>
           </div>
         </div>
+      </div>
+
+      {/* Priority 5: Permissioned L2-L5 Scheduled Monitoring & Autonomous Discovery */}
+      <div className="bg-white border border-slate-200 rounded-md p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-[#0F2942]">Permissioned Scheduled Monitoring & Autonomous Discovery (L2–L5)</h3>
+            <p className="text-slate-600">
+              Requires Director/Admin RBAC role AND an active, non-revoked L2–L5 permission grant above. Revoking a grant immediately halts scheduled execution.
+            </p>
+          </div>
+          <span className="text-[11px] text-slate-500">{schedJobs.length} scheduled job(s) · {schedRuns.length} run(s)</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-2 bg-slate-50 p-3 rounded border border-slate-200">
+          <select value={schedDsId} onChange={(e) => setSchedDsId(e.target.value)} className="px-2 py-1.5 border border-slate-300 rounded bg-white">
+            <option value="">Select dataset...</option>
+            {datasets.map((d) => (
+              <option key={d.id} value={d.id}>{d.name}</option>
+            ))}
+          </select>
+          <select value={schedType} onChange={(e) => setSchedType(e.target.value)} className="px-2 py-1.5 border border-slate-300 rounded bg-white">
+            <option value="autonomous_discovery">L2: Autonomous Discovery</option>
+            <option value="kpi_anomaly_monitor">L3: Continuous KPI Anomaly Monitor</option>
+            <option value="intervention_advisor">L4: Autonomous Intervention Advisor</option>
+          </select>
+          <input value={schedCron} onChange={(e) => setSchedCron(e.target.value)} placeholder="0 8 * * 1" className="px-2 py-1.5 border border-slate-300 rounded bg-white font-mono" />
+          <input value={schedName} onChange={(e) => setSchedName(e.target.value)} placeholder="Monitor name..." className="px-2 py-1.5 border border-slate-300 rounded bg-white" />
+          <button
+            type="button"
+            disabled={!schedDsId}
+            onClick={async () => {
+              setSchedErr(null);
+              setSchedMsg(null);
+              try {
+                await api.createScheduledJob({
+                  project_id: projectId,
+                  dataset_id: schedDsId,
+                  name: schedName || `${schedType} Schedule`,
+                  job_type: schedType,
+                  schedule_cron: schedCron,
+                });
+                setSchedName("");
+                setSchedMsg("Created permissioned scheduled job.");
+                await loadAll();
+              } catch (e: any) {
+                setSchedErr(e.message);
+              }
+            }}
+            className="px-3 py-1.5 bg-[#0F2942] text-white font-medium rounded hover:bg-slate-800 disabled:opacity-50"
+          >
+            Create Schedule
+          </button>
+        </div>
+
+        {schedMsg && <div className="text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded">{schedMsg}</div>}
+        {schedErr && <div className="text-rose-800 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded">{schedErr}</div>}
+
+        {schedJobs.length > 0 && (
+          <div className="divide-y divide-slate-100 border border-slate-200 rounded">
+            {schedJobs.map((j) => (
+              <div key={j.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-[#0F2942]">{j.name}</span>{" "}
+                  <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 text-[10px] font-bold">{j.agency_level}</span>{" "}
+                  <span className="font-mono text-[11px] text-slate-500">{j.schedule_cron}</span>
+                  <div className="text-[11px] text-slate-500">
+                    Type: {j.job_type} · {j.last_run_at ? `Last run: ${j.last_run_at.slice(0, 19).replace("T", " ")}` : "Never triggered"}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setSchedErr(null);
+                      setSchedMsg(null);
+                      try {
+                        const r = await api.triggerScheduledJob(j.id);
+                        setSchedMsg(r.summary);
+                        await loadAll();
+                      } catch (e: any) {
+                        setSchedErr(e.message);
+                      }
+                    }}
+                    className="px-2.5 py-1 bg-[#1D4ED8] text-white rounded text-[11px] font-medium hover:bg-blue-800"
+                  >
+                    Trigger Run
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.toggleScheduledJob(j.id, !j.enabled);
+                      await loadAll();
+                    }}
+                    className="px-2 py-1 border border-slate-300 rounded text-[11px] text-slate-700"
+                  >
+                    {j.enabled ? "Pause" : "Resume"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.deleteScheduledJob(j.id);
+                      await loadAll();
+                    }}
+                    className="px-2 py-1 border border-rose-200 text-rose-700 rounded text-[11px]"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

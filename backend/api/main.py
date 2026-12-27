@@ -45,6 +45,7 @@ from backend.connectors.engine import (
     sync_connection,
     test_connection,
 )
+from backend.core.auth import require_role, resolve_user_identity
 from backend.core.config import settings
 from backend.core.models import BusinessContext, PermissionGrantCreate, ProjectCreate, utc_now_iso
 from backend.core.permissions import (
@@ -52,6 +53,14 @@ from backend.core.permissions import (
     permissions,
     verify_analysis_project,
     verify_conversation_project,
+)
+from backend.core.scheduler import (
+    create_scheduled_job,
+    delete_scheduled_job,
+    list_scheduled_jobs,
+    list_scheduled_runs,
+    set_scheduled_job_enabled,
+    trigger_scheduled_job,
 )
 from backend.ingestion.engineer import execute_engineer_pipeline, list_join_recipes, run_join_recipe, save_join_recipe, suggest_join_plan
 from backend.ingestion.service import (
@@ -79,6 +88,7 @@ from backend.reporting.exporter import (
     export_analysis_pptx,
     get_analysis_by_id,
 )
+from backend.reporting.pdf_exporter import export_analysis_pdf
 from backend.semantic.metrics_engine import create_custom_kpi, list_custom_kpis
 from backend.storage.database import db
 from backend.storage.parquet_store import parquet_store
@@ -106,6 +116,10 @@ def _expected_session_token() -> str:
 
 
 def _is_request_authenticated(request: Request) -> bool:
+    # Enterprise SSO / Google Cloud IAP headers satisfy authentication directly
+    ident = resolve_user_identity(request, passcode_authenticated=False)
+    if ident.auth_source in ("google_iap", "sso_proxy") and ident.authenticated:
+        return True
     if not (settings.access_password and settings.access_password.strip()):
         return True
     expected = _expected_session_token()
@@ -140,7 +154,16 @@ class LoginReq(BaseModel):
 @app.get("/api/v1/auth/status")
 def auth_status(request: Request) -> dict[str, Any]:
     required = bool(settings.access_password and settings.access_password.strip())
-    return {"required": required, "authenticated": _is_request_authenticated(request)}
+    authed = _is_request_authenticated(request)
+    ident = resolve_user_identity(request, passcode_authenticated=authed)
+    return {"required": required, "authenticated": authed, "identity": ident.to_dict()}
+
+
+@app.get("/api/v1/auth/me")
+def auth_me(request: Request) -> dict[str, Any]:
+    authed = _is_request_authenticated(request)
+    ident = resolve_user_identity(request, passcode_authenticated=authed)
+    return ident.to_dict()
 
 
 @app.post("/api/v1/auth/login")
@@ -316,6 +339,7 @@ def health() -> dict[str, Any]:
         "llm_provider": cfg["provider"],
         "llm_ready": cfg["has_api_key"],
         "credential_source": cfg["credential_source"],
+        "storage": db.get_backend_info(),
     }
 
 
@@ -804,6 +828,24 @@ def download_pptx(req: ReportExportReq, request: Request) -> Response:
     )
 
 
+@app.post("/api/v1/reports/export/pdf")
+def download_pdf(req: ReportExportReq, request: Request) -> Response:
+    data = export_analysis_pdf(
+        req.analysis_ids,
+        req.title,
+        req.audience,
+        req.commentary,
+        active_project_id=_active_project_id(request),
+        primary_hex=req.primary_hex,
+        accent_hex=req.accent_hex,
+    )
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="isaac_report.pdf"'},
+    )
+
+
 @app.get("/api/v1/analyses/{analysis_id}/export/csv")
 def download_csv(analysis_id: str, request: Request) -> Response:
     data = export_analysis_csv(analysis_id, active_project_id=_active_project_id(request))
@@ -831,10 +873,13 @@ def list_permissions(project_id: str | None = None) -> list[dict[str, Any]]:
 
 @app.post("/api/v1/permissions")
 def upsert_permission(payload: PermissionGrantCreate, request: Request) -> dict[str, Any]:
-    actor_role = request.headers.get("X-Isaac-Role", "local_admin")
+    authed = _is_request_authenticated(request)
+    ident = resolve_user_identity(request, passcode_authenticated=authed)
+    # Honor explicit X-Isaac-Role header or resolved RBAC identity role
+    actor_role = request.headers.get("X-Isaac-Role") or ident.role
     return permissions.upsert_grant(
         payload,
-        authenticated=_is_request_authenticated(request),
+        authenticated=authed,
         actor_role=actor_role,
         active_project_id=_active_project_id(request),
     )
@@ -842,12 +887,75 @@ def upsert_permission(payload: PermissionGrantCreate, request: Request) -> dict[
 
 @app.post("/api/v1/permissions/{grant_id}/revoke")
 def revoke_permission(grant_id: str, request: Request) -> dict[str, Any]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "director", "revoking agency permission grants")
     return permissions.revoke_grant(grant_id, active_project_id=_active_project_id(request))
 
 
 @app.get("/api/v1/permissions/audit")
 def permission_audit(limit: int = 100) -> list[dict[str, Any]]:
     return permissions.get_audit_log(limit=limit)
+
+
+# --- Priority 5: Permissioned L2-L5 Scheduled Monitoring & Autonomous Discovery ---
+class ScheduledJobCreateReq(BaseModel):
+    project_id: str = "proj_default"
+    dataset_id: str
+    name: str = ""
+    job_type: str = "kpi_anomaly_monitor"
+    schedule_cron: str = "0 8 * * 1"
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ScheduledJobToggleReq(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/v1/schedules")
+def schedules_list(request: Request, project_id: str = "proj_default") -> list[dict[str, Any]]:
+    return list_scheduled_jobs(project_id, active_project_id=_active_project_id(request))
+
+
+@app.post("/api/v1/schedules")
+def schedules_create(req: ScheduledJobCreateReq, request: Request) -> dict[str, Any]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "director", "creating scheduled L2-L5 autonomous jobs")
+    return create_scheduled_job(
+        project_id=req.project_id,
+        dataset_id=req.dataset_id,
+        name=req.name,
+        job_type=req.job_type,
+        schedule_cron=req.schedule_cron,
+        config=req.config,
+        created_by=ident.email,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.post("/api/v1/schedules/{job_id}/toggle")
+def schedules_toggle(job_id: str, req: ScheduledJobToggleReq, request: Request) -> dict[str, Any]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "director", "toggling scheduled autonomous jobs")
+    return set_scheduled_job_enabled(job_id, req.enabled, active_project_id=_active_project_id(request))
+
+
+@app.post("/api/v1/schedules/{job_id}/trigger")
+def schedules_trigger(job_id: str, request: Request) -> dict[str, Any]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "director", "triggering scheduled L2-L5 autonomous jobs")
+    return trigger_scheduled_job(job_id, active_project_id=_active_project_id(request))
+
+
+@app.delete("/api/v1/schedules/{job_id}")
+def schedules_delete(job_id: str, request: Request) -> dict[str, Any]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "director", "deleting scheduled autonomous jobs")
+    return delete_scheduled_job(job_id, active_project_id=_active_project_id(request))
+
+
+@app.get("/api/v1/schedules/runs")
+def schedules_runs(request: Request, project_id: str = "proj_default", limit: int = 50) -> list[dict[str, Any]]:
+    return list_scheduled_runs(project_id, active_project_id=_active_project_id(request), limit=limit)
 
 
 # --- Settings & LLM Config (P0 #12: credentials stored exclusively in backend env/secrets, never in SQLite or frontend) ---

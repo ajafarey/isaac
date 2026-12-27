@@ -256,6 +256,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
+  exportPdf: (body: any) =>
+    downloadBlob("/api/v1/reports/export/pdf", "isaac_report.pdf", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   exportCsv: (analysisId: string) =>
     downloadBlob(`/api/v1/analyses/${analysisId}/export/csv`, `${analysisId}.csv`),
   exportValidationPackage: (analysisId: string) =>
@@ -342,4 +348,27 @@ export const api = {
     }),
   listConnectorRuns: (projectId: string) =>
     request<any[]>(`/api/v1/connectors/runs?project_id=${encodeURIComponent(projectId)}`),
+
+  // Priority 5: Enterprise Identity (SSO/IAP RBAC) & Permissioned Scheduled Monitors
+  authMe: () => request<any>("/api/v1/auth/me"),
+  listScheduledJobs: (projectId: string) =>
+    request<any[]>(`/api/v1/schedules?project_id=${encodeURIComponent(projectId)}`),
+  createScheduledJob: (body: { project_id: string; dataset_id: string; name: string; job_type: string; schedule_cron: string; config?: any }) =>
+    request<any>("/api/v1/schedules", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  toggleScheduledJob: (jobId: string, enabled: boolean) =>
+    request<any>(`/api/v1/schedules/${jobId}/toggle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }),
+  triggerScheduledJob: (jobId: string) =>
+    request<any>(`/api/v1/schedules/${jobId}/trigger`, { method: "POST" }),
+  deleteScheduledJob: (jobId: string) =>
+    request<any>(`/api/v1/schedules/${jobId}`, { method: "DELETE" }),
+  listScheduledRuns: (projectId: string) =>
+    request<any[]>(`/api/v1/schedules/runs?project_id=${encodeURIComponent(projectId)}`),
 };

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Layers, Play } from "lucide-react";
 import { AnalysisResultView } from "../components/AnalysisResultView";
+import { CanvasEdge, CanvasNode, VisualNodeCanvas } from "../components/VisualNodeCanvas";
 import { api } from "../services/api";
 
 interface BlueprintsPageProps {
@@ -127,13 +128,56 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({
         ))}
       </div>
 
-      {/* Edit / Remap Blueprint Panel (P1 #17) */}
+      {/* Edit / Remap Blueprint Panel (P1 #17 + P5 Visual Node Canvas) */}
       {editingBp && (
         <div className="bg-white border border-blue-200 rounded-md p-4 space-y-3 text-xs">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-[#0F2942]">Edit Blueprint: {editingBp.name} (v{editingBp.version})</h3>
             <button type="button" onClick={() => setEditingBp(null)} className="text-slate-500 hover:underline">Close</button>
           </div>
+          {(() => {
+            const rawSteps: any[] = editingBp.spec?.steps?.length
+              ? editingBp.spec.steps
+              : [{ method_id: editingBp.spec?.method_id || "descriptive_summary", purpose: editingBp.description }];
+            const nodes: CanvasNode[] = [
+              {
+                id: "bp_in",
+                label: "Input Dataset",
+                subtitle: "Active project dataset",
+                kind: "source",
+                x: 16,
+                y: 64,
+                meta: { blueprint: editingBp.name, version: `v${editingBp.version}` },
+              },
+            ];
+            const edges: CanvasEdge[] = [];
+            let prev = "bp_in";
+            rawSteps.forEach((st: any, i: number) => {
+              const nid = `bp_step_${i}`;
+              nodes.push({
+                id: nid,
+                label: `Step ${i + 1}: ${st.method_id || st.method || "analysis"}`,
+                subtitle: st.purpose || "Registered analytical step",
+                kind: "analysis",
+                x: 230 + i * 210,
+                y: 64,
+                meta: { method_id: st.method_id || st.method || "analysis" },
+              });
+              edges.push({ from: prev, to: nid, label: i === 0 ? "Input" : "Feeds" });
+              prev = nid;
+            });
+            nodes.push({
+              id: "bp_out",
+              label: "Verified Deliverable",
+              subtitle: "XLSX / PPTX / PDF / Newton JSON",
+              kind: "output",
+              x: 230 + rawSteps.length * 210,
+              y: 64,
+              meta: { outputs: "5-layer AnalysisResult" },
+            });
+            edges.push({ from: prev, to: "bp_out", label: "Report" });
+            return <VisualNodeCanvas title="Blueprint Workflow DAG Canvas" nodes={nodes} edges={edges} height={210} />;
+          })()}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
               <label className="block text-[11px] font-medium text-slate-600 mb-1">Comparison Period Override (e.g. 2024-11)</label>
