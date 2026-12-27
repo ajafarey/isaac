@@ -318,4 +318,28 @@ export const api = {
   },
   syntheticUsaDenominators: (projectId: string) =>
     request<any>(`/api/v1/adapters/synthetic-usa/denominators/${projectId}`),
+
+  // Priority 3: Live Ad-Platform, Owned-Channel & Warehouse Connectors
+  listConnectorCatalog: (category?: string) =>
+    request<any[]>(`/api/v1/connectors/catalog${category ? `?category=${encodeURIComponent(category)}` : ""}`),
+  listConnections: (projectId: string) =>
+    request<any[]>(`/api/v1/connectors/connections?project_id=${encodeURIComponent(projectId)}`),
+  createConnection: (body: { project_id: string; connector_id: string; name: string; mode: "sandbox_demo" | "live_api"; config?: Record<string, any> }) =>
+    request<any>("/api/v1/connectors/connections", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteConnection: (connectionId: string) =>
+    request<any>(`/api/v1/connectors/connections/${connectionId}`, { method: "DELETE" }),
+  testConnection: (connectionId: string) =>
+    request<any>(`/api/v1/connectors/connections/${connectionId}/test`, { method: "POST" }),
+  syncConnection: (connectionId: string, datasetName?: string) =>
+    request<any>(`/api/v1/connectors/connections/${connectionId}/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dataset_name: datasetName || null }),
+    }),
+  listConnectorRuns: (projectId: string) =>
+    request<any[]>(`/api/v1/connectors/runs?project_id=${encodeURIComponent(projectId)}`),
 };

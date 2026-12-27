@@ -36,6 +36,15 @@ from backend.blueprints.service import (
     save_conversation_as_blueprint,
     update_blueprint,
 )
+from backend.connectors.engine import (
+    create_connection,
+    delete_connection,
+    list_connections,
+    list_connector_catalog,
+    list_sync_runs,
+    sync_connection,
+    test_connection,
+)
 from backend.core.config import settings
 from backend.core.models import BusinessContext, PermissionGrantCreate, ProjectCreate, utc_now_iso
 from backend.core.permissions import (
@@ -959,6 +968,66 @@ def common_ground_brief(project_id: str, analysis_id: str, request: Request) -> 
 def common_ground_context_ingest(project_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
     assert_project_access(project_id, _active_project_id(request), f"project '{project_id}'")
     return ingest_common_ground_context(project_id, payload)
+
+
+# --- Priority 3: Live Ad-Platform, Owned-Channel & Cloud Warehouse Connectors ---
+class ConnectionCreateReq(BaseModel):
+    project_id: str = "proj_default"
+    connector_id: str
+    name: str = ""
+    mode: str = "sandbox_demo"
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConnectionSyncReq(BaseModel):
+    dataset_name: str | None = None
+
+
+@app.get("/api/v1/connectors/catalog")
+def connectors_catalog(category: str | None = None) -> list[dict[str, Any]]:
+    return list_connector_catalog(category=category)
+
+
+@app.get("/api/v1/connectors/connections")
+def connectors_list(request: Request, project_id: str = "proj_default") -> list[dict[str, Any]]:
+    return list_connections(project_id, active_project_id=_active_project_id(request))
+
+
+@app.post("/api/v1/connectors/connections")
+def connectors_create(req: ConnectionCreateReq, request: Request) -> dict[str, Any]:
+    return create_connection(
+        project_id=req.project_id,
+        connector_id=req.connector_id,
+        name=req.name,
+        mode=req.mode,
+        config=req.config,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.delete("/api/v1/connectors/connections/{connection_id}")
+def connectors_delete(connection_id: str, request: Request) -> dict[str, Any]:
+    return delete_connection(connection_id, active_project_id=_active_project_id(request))
+
+
+@app.post("/api/v1/connectors/connections/{connection_id}/test")
+def connectors_test(connection_id: str, request: Request) -> dict[str, Any]:
+    return test_connection(connection_id, active_project_id=_active_project_id(request))
+
+
+@app.post("/api/v1/connectors/connections/{connection_id}/sync")
+def connectors_sync(connection_id: str, req: ConnectionSyncReq | None = None, request: Request = None) -> dict[str, Any]:  # type: ignore[assignment]
+    active_proj = _active_project_id(request) if request is not None else None
+    return sync_connection(
+        connection_id,
+        dataset_name_override=(req.dataset_name if req else None),
+        active_project_id=active_proj,
+    )
+
+
+@app.get("/api/v1/connectors/runs")
+def connectors_runs(request: Request, project_id: str = "proj_default", limit: int = 50) -> list[dict[str, Any]]:
+    return list_sync_runs(project_id, active_project_id=_active_project_id(request), limit=limit)
 
 
 # --- Serve built React frontend in production / unified local mode ---

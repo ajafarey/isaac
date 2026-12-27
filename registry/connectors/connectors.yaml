@@ -1,0 +1,623 @@
+# ISAAC — Priority 3: Live Ad-Platform, Owned-Channel & Cloud Warehouse Connector Registry
+# Grounded in official public/standard API surfaces. Credentials are read exclusively from backend
+# environment variables or GCP Secret Manager (never stored in SQLite or exposed to frontend).
+version: "1.0.0"
+
+connectors:
+  # =========================================================================
+  # CLOUD DATA WAREHOUSES (Governed Read-Only SQL Pushdown)
+  # =========================================================================
+  - connector_id: bigquery
+    name: Google BigQuery
+    category: warehouse
+    priority_tier: P0
+    auth_type: service_account_or_adc
+    api_version: "v2"
+    api_base_url: "https://bigquery.googleapis.com/bigquery/v2"
+    required_env_vars:
+      - GOOGLE_APPLICATION_CREDENTIALS
+    optional_env_vars:
+      - ISAAC_CONN_BIGQUERY_ACCESS_TOKEN
+      - GCP_PROJECT_ID
+    config_fields:
+      - { key: gcp_project, label: "GCP Project ID", required: true, placeholder: "media-suite-518602" }
+      - { key: dataset_name, label: "BigQuery Dataset", required: true, placeholder: "marketing_mart" }
+      - { key: sql_query, label: "Read-Only SELECT Query", required: true, placeholder: "SELECT * FROM `project.dataset.table` LIMIT 50000" }
+    public_api_dimensions:
+      - Any client-governed schema columns (date, channel, campaign, market, dma, creative_id, customer_segment, sku)
+    public_api_metrics:
+      - Any client-governed warehouse metrics (spend, impressions, clicks, conversions, revenue, orders, margin, reach, email/sms events, LTV)
+      - INFORMATION_SCHEMA metadata (table row counts, schema columns, partition bounds)
+    restricted_or_unavailable:
+      - Governed strictly read-only in Isaac (DDL/DML statements DROP, DELETE, UPDATE, INSERT, MERGE, ALTER, CREATE are rejected pre-execution)
+      - Row-level PII columns must be masked or aggregated before LLM context generation
+    canonical_mapping:
+      date: date
+      channel: channel
+      campaign: campaign
+      market: geography
+      spend: spend
+      impressions: impressions
+      clicks: clicks
+      conversions: conversions
+      revenue: revenue
+
+  - connector_id: snowflake
+    name: Snowflake
+    category: warehouse
+    priority_tier: P1
+    auth_type: oauth2_or_keypair
+    api_version: "SQL API v2"
+    api_base_url: "https://{account}.snowflakecomputing.com/api/v2/statements"
+    required_env_vars:
+      - ISAAC_CONN_SNOWFLAKE_TOKEN
+    config_fields:
+      - { key: account, label: "Snowflake Account", required: true, placeholder: "xy12345.us-east-1" }
+      - { key: warehouse, label: "Warehouse", required: true, placeholder: "ANALYTICS_WH" }
+      - { key: database, label: "Database.Schema", required: true, placeholder: "MARKETING.PROD" }
+      - { key: sql_query, label: "Read-Only SELECT Query", required: true, placeholder: "SELECT * FROM MARKETING.PROD.MEDIA_DAILY LIMIT 50000" }
+    public_api_dimensions:
+      - Any authorized table/view dimensions (date, channel, campaign, region, product, cohort)
+    public_api_metrics:
+      - Any authorized warehouse facts & aggregates (spend, revenue, conversions, orders, inventory, margin, retention)
+      - INFORMATION_SCHEMA & ACCOUNT_USAGE metadata (table schemas, row counts, freshness timestamps)
+    restricted_or_unavailable:
+      - Governed strictly read-only in Isaac (no write/DDL execution)
+    canonical_mapping:
+      date: date
+      channel: channel
+      spend: spend
+      impressions: impressions
+      clicks: clicks
+      conversions: conversions
+      revenue: revenue
+
+  - connector_id: databricks
+    name: Databricks SQL
+    category: warehouse
+    priority_tier: P1
+    auth_type: pat_or_oauth2
+    api_version: "Statement Execution API 2.0"
+    api_base_url: "https://{workspace_host}/api/2.0/sql/statements"
+    required_env_vars:
+      - ISAAC_CONN_DATABRICKS_TOKEN
+    config_fields:
+      - { key: workspace_host, label: "Workspace Host", required: true, placeholder: "adb-1234567890.12.azuredatabricks.net" }
+      - { key: warehouse_id, label: "SQL Warehouse ID", required: true, placeholder: "a1b2c3d4e5f6" }
+      - { key: sql_query, label: "Read-Only SELECT Query", required: true, placeholder: "SELECT * FROM main.marketing.channel_perf LIMIT 50000" }
+    public_api_dimensions:
+      - Any Unity Catalog table/view dimensions
+    public_api_metrics:
+      - Any Unity Catalog gold-layer metrics & model feature tables
+      - INFORMATION_SCHEMA & Unity Catalog table/column metadata (schemas, partitions, lineage)
+    restricted_or_unavailable:
+      - Governed strictly read-only in Isaac (no write/DDL execution)
+    canonical_mapping:
+      date: date
+      channel: channel
+      spend: spend
+      impressions: impressions
+      clicks: clicks
+      conversions: conversions
+      revenue: revenue
+
+  # =========================================================================
+  # PAID MEDIA PLATFORMS (Official Marketing & Ad Reporting APIs)
+  # =========================================================================
+  - connector_id: meta_ads
+    name: Meta Ads (Facebook & Instagram)
+    category: paid_media
+    priority_tier: P0
+    auth_type: oauth2_system_user_token
+    api_version: "Marketing API v21.0"
+    api_base_url: "https://graph.facebook.com/v21.0"
+    required_env_vars:
+      - ISAAC_CONN_META_ACCESS_TOKEN
+    config_fields:
+      - { key: ad_account_id, label: "Ad Account ID", required: true, placeholder: "act_1234567890" }
+      - { key: date_preset, label: "Date Window", required: false, placeholder: "last_90d" }
+      - { key: level, label: "Reporting Level", required: false, placeholder: "campaign" }
+    public_api_dimensions:
+      - date_start / date_stop (daily, weekly, monthly)
+      - campaign_id / campaign_name, adset_id / adset_name, ad_id / ad_name
+      - publisher_platform (facebook, instagram, audience_network, messenger)
+      - platform_position (feed, stories, reels, explore)
+      - device_platform, country, region, dma, age, gender (cannot combine all breakdowns simultaneously)
+    public_api_metrics:
+      - spend, impressions, reach, frequency
+      - clicks, inline_link_clicks, unique_clicks, outbound_clicks
+      - cpm, cpc, ctr, cpp (cost per 1,000 people reached)
+      - actions (purchases, leads, add_to_cart, initiate_checkout, landing_page_views, post_engagement, link_click)
+      - action_values (purchase revenue / conversion value), purchase_roas, cost_per_action_type
+      - video_play_actions, video_p25_watched_actions, video_p50_watched_actions, video_p75_watched_actions, video_p100_watched_actions, video_thruplay_watched_actions
+      - quality_ranking, engagement_rate_ranking, conversion_rate_ranking
+    restricted_or_unavailable:
+      - User-level impression/click logs (not exposed via Insights API)
+      - Cross-platform deduplicated reach outside Meta family
+      - Competitor spend/performance (Meta Ad Library exposes creative copy/active dates & EU/political spend ranges only, not commercial brand spend/ROAS)
+      - Conversion breakdowns by age/gender/DMA are restricted on iOS SKAN / aggregated event measurement campaigns
+    canonical_mapping:
+      date_start: date
+      campaign_name: campaign
+      ad_name: creative
+      region: geography
+      spend: spend
+      impressions: impressions
+      reach: reach
+      inline_link_clicks: clicks
+      purchases: conversions
+      purchase_value: revenue
+
+  - connector_id: google_ads
+    name: Google Ads (Search, YouTube, PMax, Display)
+    category: paid_media
+    priority_tier: P0
+    auth_type: oauth2_developer_token
+    api_version: "Google Ads API v18"
+    api_base_url: "https://googleads.googleapis.com/v18"
+    required_env_vars:
+      - ISAAC_CONN_GOOGLE_ADS_DEVELOPER_TOKEN
+      - ISAAC_CONN_GOOGLE_ADS_ACCESS_TOKEN
+    config_fields:
+      - { key: customer_id, label: "Customer ID (10 digits)", required: true, placeholder: "1234567890" }
+      - { key: date_window_days, label: "Lookback Days", required: false, placeholder: "90" }
+    public_api_dimensions:
+      - segments.date, segments.week, segments.month, segments.device, segments.ad_network_type
+      - campaign.id / campaign.name / campaign.advertising_channel_type (SEARCH, VIDEO, PERFORMANCE_MAX, DISPLAY, SHOPPING)
+      - ad_group.name, ad_group_ad.ad.id, keyword / search_term_view
+      - geographic_view (country, region, metro/DMA), audience_segment
+    public_api_metrics:
+      - metrics.cost_micros (spend), metrics.impressions, metrics.clicks, metrics.interactions
+      - metrics.ctr, metrics.average_cpc, metrics.average_cpm
+      - metrics.conversions, metrics.conversions_value (revenue), metrics.all_conversions, metrics.view_through_conversions
+      - metrics.cost_per_conversion, metrics.value_per_conversion
+      - metrics.search_impression_share, metrics.search_top_impression_percentage, metrics.search_absolute_top_impression_percentage, metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share
+      - metrics.video_views, metrics.video_view_rate, metrics.video_quartile_p25_rate, metrics.video_quartile_p50_rate, metrics.video_quartile_p75_rate, metrics.video_quartile_p100_rate
+      - metrics.active_view_viewability, metrics.active_view_measurable_impressions
+    restricted_or_unavailable:
+      - User-level click/impression logs (requires Google Ads Data Hub clean room)
+      - PMax granular channel-level cost split (Search vs YouTube vs Display inside PMax is only partially exposed)
+      - Reach & frequency metrics are only available on Reach Forecasting / YouTube campaign-level reports, not Search
+    canonical_mapping:
+      date: date
+      channel_type: channel
+      campaign_name: campaign
+      geo_target: geography
+      spend: spend
+      impressions: impressions
+      clicks: clicks
+      conversions: conversions
+      conversions_value: revenue
+
+  - connector_id: dv360
+    name: Display & Video 360 (DV360)
+    category: paid_media
+    priority_tier: P0
+    auth_type: oauth2_service_account
+    api_version: "DoubleClick Bid Manager API v2"
+    api_base_url: "https://doubleclickbidmanager.googleapis.com/v2"
+    required_env_vars:
+      - ISAAC_CONN_DV360_ACCESS_TOKEN
+    config_fields:
+      - { key: advertiser_id, label: "DV360 Advertiser ID", required: true, placeholder: "987654321" }
+      - { key: date_window_days, label: "Lookback Days", required: false, placeholder: "90" }
+    public_api_dimensions:
+      - Date, Advertiser, Campaign, Insertion Order (IO), Line Item, Creative
+      - Inventory Source / Exchange, App/URL, Environment (Web, App, CTV), Device Type
+      - Country, Region, DMA, Audience List
+    public_api_metrics:
+      - Media Cost (Advertiser Currency), Total Media Cost, Revenue (eCPM / eCPC / eCPA)
+      - Impressions, Billable Impressions, Clicks, CTR
+      - Unique Reach (Impression Reach, Total Reach, Average Impression Frequency — via Unique Reach report type)
+      - Post-Click Conversions, Post-View Conversions, Total Conversions, Floodlight Revenue
+      - Active View: Measurable Impressions, Viewable Impressions, % Viewable, Audible & Visible at Completion
+      - TrueView / Video: First-Quartile, Midpoint, Third-Quartile, Complete Views, Companion Clicks, Skips
+    restricted_or_unavailable:
+      - Log-level Data Transfer (DT) files require GCS bucket delivery / Ads Data Hub rather than DBM REST API
+      - Cross-DSP deduplicated reach outside Google ecosystem
+    canonical_mapping:
+      date: date
+      environment: channel
+      insertion_order: campaign
+      creative: creative
+      dma: geography
+      media_cost: spend
+      impressions: impressions
+      unique_reach: reach
+      clicks: clicks
+      total_conversions: conversions
+      floodlight_revenue: revenue
+
+  - connector_id: cm360
+    name: Campaign Manager 360 (CM360)
+    category: paid_media
+    priority_tier: P1
+    auth_type: oauth2_service_account
+    api_version: "DCM/DFA Reporting API v4"
+    api_base_url: "https://dfareporting.googleapis.com/dfareporting/v4"
+    required_env_vars:
+      - ISAAC_CONN_CM360_ACCESS_TOKEN
+    config_fields:
+      - { key: profile_id, label: "CM360 Profile ID", required: true, placeholder: "4567890" }
+      - { key: advertiser_id, label: "Advertiser ID", required: false, placeholder: "123456" }
+    public_api_dimensions:
+      - Date, Advertiser, Campaign, Site (Publisher), Placement, Ad, Creative
+      - DMA, State/Region, Country, Platform Type, Floodlight Activity
+    public_api_metrics:
+      - Impressions, Clicks, CTR, Media Cost (booked/planned or DV360-linked)
+      - Unique Reach (Reach Report: Impression Reach, Click Reach, Average Impression Frequency)
+      - Floodlight Click-Through Conversions, View-Through Conversions, Total Conversions, Total Revenue
+      - Active View Viewable Impressions, % Viewable, Verification Invalid Traffic (IVT) metrics
+      - Rich Media & Video Completion Quartiles (25%, 50%, 75%, 100%)
+      - Path-to-Conversion (P2C) aggregate sequence metrics
+    restricted_or_unavailable:
+      - Raw user-level Match Table / Data Transfer logs require GCS bucket export or Ads Data Hub
+      - Walled-garden view-through impressions (Meta, TikTok, YouTube) are restricted or unavailable in CM360 ad-server logs
+    canonical_mapping:
+      date: date
+      site: channel
+      campaign: campaign
+      creative: creative
+      dma: geography
+      media_cost: spend
+      impressions: impressions
+      unique_reach: reach
+      clicks: clicks
+      total_conversions: conversions
+      total_revenue: revenue
+
+  - connector_id: tiktok_ads
+    name: TikTok Ads
+    category: paid_media
+    priority_tier: P1
+    auth_type: oauth2_access_token
+    api_version: "TikTok Marketing API v1.3"
+    api_base_url: "https://business-api.tiktok.com/open_api/v1.3"
+    required_env_vars:
+      - ISAAC_CONN_TIKTOK_ACCESS_TOKEN
+    config_fields:
+      - { key: advertiser_id, label: "Advertiser ID", required: true, placeholder: "7012345678901234" }
+      - { key: date_window_days, label: "Lookback Days", required: false, placeholder: "90" }
+    public_api_dimensions:
+      - stat_time_day / stat_time_hour, campaign_id / campaign_name, adgroup_id, ad_id
+      - placement, platform (iOS/Android), country_code, province_id, dma_id, age, gender
+    public_api_metrics:
+      - spend, impressions, reach, frequency, clicks, ctr, cpc, cpm
+      - conversion, conversion_rate, cost_per_conversion, total_complete_payment_rate, complete_payment_roas, value_per_complete_payment
+      - video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, average_video_play_per_user
+      - likes, comments, shares, follows, profile_visits, anchor_clicks
+    restricted_or_unavailable:
+      - User-level exposure logs and cross-platform overlap
+      - Organic creator analytics require separate TikTok Display/Research API approval
+    canonical_mapping:
+      stat_time_day: date
+      campaign_name: campaign
+      ad_name: creative
+      spend: spend
+      impressions: impressions
+      reach: reach
+      clicks: clicks
+      conversion: conversions
+      total_purchase_value: revenue
+
+  - connector_id: linkedin_ads
+    name: LinkedIn Ads
+    category: paid_media
+    priority_tier: P1
+    auth_type: oauth2
+    api_version: "Marketing API 202501"
+    api_base_url: "https://api.linkedin.com/rest/adAnalytics"
+    required_env_vars:
+      - ISAAC_CONN_LINKEDIN_ACCESS_TOKEN
+    config_fields:
+      - { key: account_urn, label: "Ad Account URN", required: true, placeholder: "urn:li:sponsoredAccount:501234567" }
+      - { key: date_window_days, label: "Lookback Days", required: false, placeholder: "90" }
+    public_api_dimensions:
+      - dateRange (DAILY, MONTHLY), CAMPAIGN_GROUP, CAMPAIGN, CREATIVE
+      - MEMBER_COMPANY, MEMBER_COMPANY_SIZE, MEMBER_INDUSTRY, MEMBER_JOB_FUNCTION, MEMBER_JOB_TITLE, MEMBER_SENIORITY, MEMBER_COUNTRY_V2
+    public_api_metrics:
+      - costInLocalCurrency (spend), impressions, approximateUniqueImpressions (reach), clicks, landingPageClicks
+      - externalWebsiteConversions, externalWebsitePostClickConversions, externalWebsitePostViewConversions, conversionValueInLocalCurrency
+      - oneClickLeads, oneClickLeadFormOpens, qualifiedLeads, viralImpressions, viralClicks
+      - videoStarts, videoFirstQuartileCompletions, videoMidpointCompletions, videoThirdQuartileCompletions, videoCompletions
+      - likes, comments, shares, follows, totalEngagements
+    restricted_or_unavailable:
+      - Individual member identities / PII (demographic pivots enforce minimum privacy thresholds; small cells are suppressed)
+      - Reach (`approximateUniqueImpressions`) is limited to max 92-day lookbacks and single pivot
+    canonical_mapping:
+      date: date
+      campaign_name: campaign
+      creative_name: creative
+      cost_local: spend
+      impressions: impressions
+      approximate_reach: reach
+      clicks: clicks
+      conversions: conversions
+      conversion_value: revenue
+
+  - connector_id: amazon_ads
+    name: Amazon Ads (Sponsored & DSP)
+    category: paid_media
+    priority_tier: P1
+    auth_type: oauth2_lwa
+    api_version: "Amazon Ads Reporting API v3"
+    api_base_url: "https://advertising-api.amazon.com/reporting/reports"
+    required_env_vars:
+      - ISAAC_CONN_AMAZON_CLIENT_ID
+      - ISAAC_CONN_AMAZON_ACCESS_TOKEN
+    config_fields:
+      - { key: profile_id, label: "Amazon Advertising Profile ID", required: true, placeholder: "123456789012345" }
+      - { key: ad_product, label: "Ad Product", required: false, placeholder: "SPONSORED_PRODUCTS" }
+    public_api_dimensions:
+      - date, campaignId / campaignName, adGroupName, keyword, searchTerm, advertisedAsin, purchasedAsin, targetingExpression
+      - Amazon DSP: order, lineItem, creative, supplySource, geo
+    public_api_metrics:
+      - cost (spend), impressions, clicks, clickThroughRate, costPerClick
+      - purchases1d / purchases7d / purchases14d / purchases30d, unitsSoldClicks14d
+      - sales1d / sales7d / sales14d / sales30d, attributedSalesSameSku14d, acosClicks14d, roasClicks14d
+      - detailPageViews (DPV), detailPageViewRate, addToCart, newToBrandPurchases, newToBrandSales, newToBrandPercentage (Sponsored Brands & DSP)
+      - DSP Branded Searches, Subscribe & Save conversions, Video Completions, Viewability
+    restricted_or_unavailable:
+      - Multi-touch path-to-conversion, overlap across SP/SB/DSP, and custom lookback windows require Amazon Marketing Cloud (AMC) SQL clean room
+      - Shopper-level PII is never exposed
+    canonical_mapping:
+      date: date
+      ad_product: channel
+      campaign_name: campaign
+      advertised_asin: product
+      cost: spend
+      impressions: impressions
+      clicks: clicks
+      purchases_14d: conversions
+      sales_14d: revenue
+
+  - connector_id: the_trade_desk
+    name: The Trade Desk (TTD)
+    category: paid_media
+    priority_tier: P1
+    auth_type: api_token
+    api_version: "TTD REST API v3 / MyReports"
+    api_base_url: "https://api.thetradedesk.com/v3"
+    required_env_vars:
+      - ISAAC_CONN_TTD_API_TOKEN
+    config_fields:
+      - { key: advertiser_id, label: "TTD Advertiser ID", required: true, placeholder: "abc1234" }
+      - { key: date_window_days, label: "Lookback Days", required: false, placeholder: "90" }
+    public_api_dimensions:
+      - Date, Advertiser, Campaign, AdGroup, Creative, Channel (Display, Video, CTV, Audio, Native, DOOH)
+      - Supply Vendor, Site/App, Device Type, Metro/DMA, Region, Country, Audience / Data Element
+    public_api_metrics:
+      - AdvertiserCostInUSD (spend), Impressions, Clicks, CTR, eCPM, eCPC
+      - UniqueReach, HouseholdReach, CrossDeviceReach, AverageFrequency (via Reach Report)
+      - ClickConversions, ViewThroughConversions, TotalConversions, ConversionRevenue, ROAS
+      - VideoStart, VideoFirstQuartile, VideoMidpoint, VideoThirdQuartile, VideoComplete, PlayerAudibleComplete
+      - SampledTrackedImpressions, SampledViewedImpressions (Viewability %)
+    restricted_or_unavailable:
+      - REDS (Real-Time Event Data Service) raw log-level impression/click feeds require S3/GCS bucket delivery rather than REST summary API
+    canonical_mapping:
+      date: date
+      channel: channel
+      campaign_name: campaign
+      creative_name: creative
+      dma: geography
+      advertiser_cost_usd: spend
+      impressions: impressions
+      household_reach: reach
+      clicks: clicks
+      total_conversions: conversions
+      conversion_revenue: revenue
+
+  # =========================================================================
+  # OWNED CHANNELS, CRM, SMS & COMMERCE PLATFORMS
+  # =========================================================================
+  - connector_id: klaviyo
+    name: Klaviyo (Email & SMS)
+    category: owned_commerce
+    priority_tier: P0
+    auth_type: private_api_key
+    api_version: "Klaviyo API Revision 2024-10-15"
+    api_base_url: "https://a.klaviyo.com/api"
+    required_env_vars:
+      - ISAAC_CONN_KLAVIYO_API_KEY
+    config_fields:
+      - { key: date_window_days, label: "Lookback Days", required: false, placeholder: "90" }
+      - { key: attribution_channel, label: "Channel Filter", required: false, placeholder: "all" }
+    public_api_dimensions:
+      - date (day/week/month), campaign_id / campaign_name, flow_id / flow_name, flow_message_id
+      - send_channel (email, sms, push), list / segment_id, conversion_metric_id
+    public_api_metrics:
+      - recipients (sends), delivered, delivery_rate, bounced, bounce_rate
+      - opens, opens_unique, open_rate (includes Apple MPP machine opens flag where available)
+      - clicks, clicks_unique, click_rate, click_to_open_rate (CTOR)
+      - unsubscribes, unsubscribe_rate, spam_complaints, spam_complaint_rate
+      - conversions (Placed Order), conversion_uniques, conversion_rate, conversion_value (attributed revenue), revenue_per_recipient (RPR), average_order_value
+      - SMS-specific: sms_delivered, sms_failed, sms_clicks, sms_opt_outs, sms_credit_usage
+    restricted_or_unavailable:
+      - Apple Mail Privacy Protection (MPP) pre-fetches tracking pixels, inflating raw Email Open Rates (Isaac flags opens vs clicks/revenue reliability)
+      - Cross-channel incrementality vs paid media cannot be established from Klaviyo last-touch attribution alone
+    canonical_mapping:
+      date: date
+      send_channel: channel
+      campaign_name: campaign
+      sms_cost: spend
+      recipients: sends
+      delivered: deliveries
+      opens_unique: opens
+      clicks_unique: clicks
+      unsubscribes: unsubscribes
+      bounced: bounces
+      conversions: conversions
+      conversion_value: revenue
+
+  - connector_id: braze
+    name: Braze (Lifecycle Email, Push, SMS, In-App)
+    category: owned_commerce
+    priority_tier: P1
+    auth_type: rest_api_key
+    api_version: "Braze REST API"
+    api_base_url: "https://{rest_endpoint}"
+    required_env_vars:
+      - ISAAC_CONN_BRAZE_API_KEY
+    config_fields:
+      - { key: rest_endpoint, label: "Braze REST Endpoint", required: true, placeholder: "rest.iad-01.braze.com" }
+      - { key: date_window_days, label: "Lookback Days", required: false, placeholder: "90" }
+    public_api_dimensions:
+      - time (daily/hourly), campaign_id / campaign_name, canvas_id / canvas_step_id, message_variation_id
+      - channel (email, ios_push, android_push, sms, in_app_message, webhook), segment_id, tag
+    public_api_metrics:
+      - sent, delivered, bounces, soft_bounces, direct_opens, total_opens, unique_opens, machine_opens (MPP), other_opens
+      - unique_clicks, total_clicks, unsubscribes, spam_reports
+      - conversions, conversions1 / conversions2 / conversions3, revenue (via /purchases/revenue_series)
+      - Push/IAM: direct_opens, influenced_opens, body_clicks, button_clicks, impressions
+      - DAU / MAU / new_users / sessions (via /kpi/* endpoints)
+    restricted_or_unavailable:
+      - Raw event-level user streams require Braze Currents (GCS/S3/Snowflake/BigQuery export) rather than REST summary endpoints
+      - REST /campaigns/data_series max 100 days per call (paginated automatically)
+    canonical_mapping:
+      date: date
+      channel: channel
+      campaign_name: campaign
+      sent: sends
+      delivered: deliveries
+      unique_opens: opens
+      unique_clicks: clicks
+      unsubscribes: unsubscribes
+      bounces: bounces
+      conversions: conversions
+      revenue: revenue
+
+  - connector_id: sfmc
+    name: Salesforce Marketing Cloud (SFMC)
+    category: owned_commerce
+    priority_tier: P1
+    auth_type: oauth2_client_credentials
+    api_version: "SFMC REST & SOAP API"
+    api_base_url: "https://{subdomain}.rest.marketingcloudapis.com"
+    required_env_vars:
+      - ISAAC_CONN_SFMC_CLIENT_ID
+      - ISAAC_CONN_SFMC_CLIENT_SECRET
+    config_fields:
+      - { key: subdomain, label: "SFMC Tenant Subdomain", required: true, placeholder: "mc1234567890" }
+      - { key: business_unit_id, label: "MID / Business Unit ID", required: false, placeholder: "100012345" }
+    public_api_dimensions:
+      - EventDate, JobID / EmailName, JourneyID / JourneyVersion / ActivityName
+      - BusinessUnit (MID), Channel (Email, MobileConnect SMS, MobilePush), SendClassification, SubscriberList / DataExtension
+    public_api_metrics:
+      - NumberSent, NumberDelivered, HardBounces, SoftBounces, OtherBounces, DeliverabilityRate
+      - UniqueOpens, TotalOpens, UniqueClicks, TotalClicks, ForwardedEmails, Unsubscribes, Complaints
+      - Journey Builder Goal Conversions, MobileConnect Sent/Delivered/Undelivered/OptOuts
+    restricted_or_unavailable:
+      - Revenue attribution requires custom Data Extensions or Salesforce Commerce/GA4 join (SFMC does not natively track ecommerce revenue without integration)
+      - Raw Data Views (_Sent, _Open, _Click, _Bounce) retain only 6 months rolling history
+    canonical_mapping:
+      event_date: date
+      channel: channel
+      journey_name: campaign
+      number_sent: sends
+      number_delivered: deliveries
+      unique_opens: opens
+      unique_clicks: clicks
+      unsubscribes: unsubscribes
+      bounces: bounces
+      goal_conversions: conversions
+
+  - connector_id: attentive
+    name: Attentive (SMS & Email)
+    category: owned_commerce
+    priority_tier: P1
+    auth_type: oauth2_or_api_key
+    api_version: "Attentive API v1 / Performance Export"
+    api_base_url: "https://api.attentivemobile.com/v1"
+    required_env_vars:
+      - ISAAC_CONN_ATTENTIVE_API_KEY
+    config_fields:
+      - { key: date_window_days, label: "Lookback Days", required: false, placeholder: "90" }
+    public_api_dimensions:
+      - Date, Message Type (Campaign vs Journey), Message Name, Channel (SMS, MMS, Email), Subscriber Segment, Sign-up Unit
+    public_api_metrics:
+      - Messages Sent, Messages Delivered, Delivery Rate, Message Cost / Spend
+      - Total Clicks, Unique Clicks, CTR
+      - Conversions (Purchases), Conversion Rate, Attributed Revenue, Revenue per Message (RPM), AOV
+      - Opt-Outs (Unsubscribes), Opt-Out Rate, New Subscribers Added, List Growth
+    restricted_or_unavailable:
+      - Attentive's REST API focuses on subscriber/event ingestion; aggregated campaign reporting is typically pulled via scheduled SFTP/GCS/BigQuery data export or partner reporting endpoints
+      - SMS has no "open" telemetry (click & conversion are primary engagement KPIs)
+    canonical_mapping:
+      date: date
+      channel: channel
+      message_name: campaign
+      message_cost: spend
+      messages_sent: sends
+      messages_delivered: deliveries
+      unique_clicks: clicks
+      opt_outs: unsubscribes
+      conversions: conversions
+      attributed_revenue: revenue
+
+  - connector_id: shopify
+    name: Shopify (Commerce & Orders)
+    category: owned_commerce
+    priority_tier: P0
+    auth_type: admin_access_token
+    api_version: "Admin GraphQL API 2025-01"
+    api_base_url: "https://{shop_domain}/admin/api/2025-01/graphql.json"
+    required_env_vars:
+      - ISAAC_CONN_SHOPIFY_ACCESS_TOKEN
+    config_fields:
+      - { key: shop_domain, label: "Shop Domain", required: true, placeholder: "my-brand.myshopify.com" }
+      - { key: date_window_days, label: "Lookback Days", required: false, placeholder: "90" }
+    public_api_dimensions:
+      - created_at (date), channel / source_name (Online Store, POS, Shop App), referring_site, landing_site, utm_source / utm_medium / utm_campaign
+      - billing/shipping country, state/province, city, zip
+      - product_id, sku, product_type, vendor, discount_code, customer_id (hashed for cohort CLV)
+    public_api_metrics:
+      - orders_count, units_sold, gross_sales, discounts, returns / refunds, net_sales, shipping, taxes, total_sales
+      - average_order_value (AOV), new_customers, returning_customers, repeat_customer_rate
+      - unit_cost / gross_margin (when InventoryItem.unitCost is populated), inventory_levels
+      - abandoned_checkouts_count, abandoned_checkout_value
+    restricted_or_unavailable:
+      - Ad spend & upper-funnel impressions are not native to Shopify (join via Isaac Engineer with Paid Media connectors for true MER / blended ROAS)
+      - Shopify UTM attribution is session-based (misses view-through & cross-device media impact)
+    canonical_mapping:
+      date: date
+      source_channel: channel
+      utm_campaign: campaign
+      shipping_state: geography
+      product_category: product
+      orders: conversions
+      net_sales: revenue
+      new_customers: new_customers
+
+  - connector_id: ga4
+    name: Google Analytics 4 (GA4)
+    category: owned_commerce
+    priority_tier: P0
+    auth_type: oauth2_service_account
+    api_version: "Analytics Data API v1beta"
+    api_base_url: "https://analyticsdata.googleapis.com/v1beta"
+    required_env_vars:
+      - ISAAC_CONN_GA4_ACCESS_TOKEN
+    config_fields:
+      - { key: property_id, label: "GA4 Property ID", required: true, placeholder: "312345678" }
+      - { key: date_window_days, label: "Lookback Days", required: false, placeholder: "90" }
+    public_api_dimensions:
+      - date, isoYearIsoWeek, month, sessionDefaultChannelGroup, sessionSourceMedium, sessionCampaignName
+      - country, region, city, deviceCategory, landingPagePlusQueryString, itemName / itemCategory
+    public_api_metrics:
+      - activeUsers, totalUsers, newUsers, sessions, engagedSessions, engagementRate, bounceRate, averageSessionDuration
+      - screenPageViews, eventCount, keyEvents (conversions), sessionKeyEventRate
+      - ecommercePurchases, purchaseRevenue, totalRevenue, transactions, addToCarts, checkouts, itemRevenue
+      - advertiserAdCost, advertiserAdImpressions, advertiserAdClicks, returnOnAdSpend (only for linked Google Ads / DV360 / cost-imported channels)
+    restricted_or_unavailable:
+      - Raw event-level clickstream requires GA4 BigQuery Export (connect via Isaac BigQuery connector)
+      - Data thresholding applies on low-volume demographic queries when Google Signals is enabled
+      - Non-Google ad spend (Meta, TikTok, TV, Linear) is absent unless explicitly imported into GA4
+    canonical_mapping:
+      date: date
+      session_default_channel_group: channel
+      session_campaign_name: campaign
+      region: geography
+      sessions: visits
+      active_users: users
+      key_events: conversions
+      purchase_revenue: revenue

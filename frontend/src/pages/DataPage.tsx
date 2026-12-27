@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Check, Database, GitMerge, Search, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, Check, Cloud, Database, GitMerge, Search, Trash2, Upload } from "lucide-react";
+import { ConnectorsPanel } from "../components/ConnectorsPanel";
 import { api } from "../services/api";
 
 interface DataPageProps {
@@ -21,7 +22,7 @@ export const DataPage: React.FC<DataPageProps> = ({
   onRefresh,
   onNavigate,
 }) => {
-  const [subTab, setSubTab] = useState<"preview" | "profile" | "mappings" | "prepare" | "engineer" | "join">("preview");
+  const [subTab, setSubTab] = useState<"preview" | "profile" | "mappings" | "prepare" | "engineer" | "connectors" | "join">("preview");
   const [detail, setDetail] = useState<any>(null);
   // Engineer multi-dataset pipeline state (Priority 1)
   const [engSelectedIds, setEngSelectedIds] = useState<string[]>([]);
@@ -157,10 +158,23 @@ export const DataPage: React.FC<DataPageProps> = ({
             Upload CSV, XLSX, XLS, JSON, or Parquet (50k–1M+ rows via DuckDB/Parquet), verify semantic mappings, and audit joins.
           </p>
         </div>
-        <label className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#1D4ED8] text-white rounded hover:bg-blue-800">
-          <Upload className="w-3.5 h-3.5" /> {uploading ? "Ingesting..." : "Upload Dataset"}
-          <input type="file" accept=".csv,.xlsx,.xls,.json,.parquet" onChange={handleUpload} className="hidden" />
-        </label>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSubTab("connectors")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border ${
+              subTab === "connectors"
+                ? "bg-[#0F2942] text-white border-[#0F2942]"
+                : "bg-white text-[#0F2942] border-slate-300 hover:bg-slate-50"
+            }`}
+          >
+            <Cloud className="w-3.5 h-3.5" /> Connectors (17)
+          </button>
+          <label className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#1D4ED8] text-white rounded hover:bg-blue-800">
+            <Upload className="w-3.5 h-3.5" /> {uploading ? "Ingesting..." : "Upload Dataset"}
+            <input type="file" accept=".csv,.xlsx,.xls,.json,.parquet" onChange={handleUpload} className="hidden" />
+          </label>
+        </div>
       </div>
 
       {uploadError && (
@@ -213,18 +227,28 @@ export const DataPage: React.FC<DataPageProps> = ({
 
         {/* Main Dataset Inspector */}
         <div className="lg:col-span-3 bg-white border border-slate-200 rounded-md overflow-hidden">
-          {!detail ? (
-            <div className="p-10 text-center text-xs text-slate-500">Select or upload a dataset to inspect.</div>
+          {subTab === "connectors" && !detail ? (
+            <ConnectorsPanel
+              projectId={projectId}
+              onSyncedDataset={async (dsId) => {
+                await onRefresh();
+                onSelectDataset(dsId);
+              }}
+              onOpenEngineer={() => setSubTab("engineer")}
+            />
+          ) : !detail ? (
+            <div className="p-10 text-center text-xs text-slate-500">Select or upload a dataset to inspect, or open Connectors (17) to sync live/sandbox data.</div>
           ) : (
             <>
               <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 flex-wrap">
                   {[
                     { id: "preview", label: "Data Preview" },
                     { id: "profile", label: `Quality Profile (${detail.profile?.quality_warnings?.length || 0})` },
                     { id: "mappings", label: "Semantic Mapping" },
                     { id: "prepare", label: `Prepare (${transformHist.length})` },
                     { id: "engineer", label: "Engineer (Multi-Join)" },
+                    { id: "connectors", label: "Connectors (17)" },
                     { id: "join", label: "Quick 2-Table Join" },
                   ].map((t) => (
                     <button
@@ -1046,6 +1070,18 @@ export const DataPage: React.FC<DataPageProps> = ({
                     </div>
                   )}
                 </div>
+              )}
+
+              {/* Subtab: Priority 3 Connectors Hub */}
+              {subTab === "connectors" && (
+                <ConnectorsPanel
+                  projectId={projectId}
+                  onSyncedDataset={async (dsId) => {
+                    await onRefresh();
+                    onSelectDataset(dsId);
+                  }}
+                  onOpenEngineer={() => setSubTab("engineer")}
+                />
               )}
 
               {/* Subtab 6: §6.4 Quick 2-Table Audited Join Builder */}

@@ -221,6 +221,37 @@ CREATE TABLE IF NOT EXISTS join_recipes (
     updated_at TEXT NOT NULL,
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS data_connections (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    connector_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'sandbox_demo',
+    config_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'configured',
+    last_sync_at TEXT,
+    last_dataset_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS connector_sync_runs (
+    id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    connector_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    status TEXT NOT NULL,
+    rows_ingested INTEGER NOT NULL DEFAULT 0,
+    dataset_id TEXT,
+    metrics_synced_json TEXT NOT NULL DEFAULT '[]',
+    warnings_json TEXT NOT NULL DEFAULT '[]',
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    FOREIGN KEY (connection_id) REFERENCES data_connections(id) ON DELETE CASCADE
+);
 """
 
 
