@@ -34,6 +34,7 @@ export const AskIsaacPage: React.FC<AskIsaacPageProps> = ({
   onTransferToScenario,
   onRefresh,
 }) => {
+  const [conversations, setConversations] = useState<any[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<any[]>([]);
   const [sessionCtx, setSessionCtx] = useState<any>(null);
@@ -43,6 +44,39 @@ export const AskIsaacPage: React.FC<AskIsaacPageProps> = ({
   const [activeResult, setActiveResult] = useState<any>(null);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const loadThread = async (conv: any) => {
+    try {
+      const msgs = await api.getConversationMessages(conv.id);
+      setConversationId(conv.id);
+      setSessionCtx(conv.session_context || null);
+      setMessages(msgs);
+      const lastWithAnalysis = [...msgs].reverse().find((m) => m.analysis);
+      setActiveResult(lastWithAnalysis?.analysis || null);
+      if (conv.dataset_id && conv.dataset_id !== activeDatasetId && datasets.some((d) => d.id === conv.dataset_id)) {
+        onSelectDataset(conv.dataset_id);
+      }
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const refreshConversations = async (autoResume = false) => {
+    try {
+      const list = await api.listConversations(projectId);
+      setConversations(list);
+      if (autoResume && !initialQuestion && list.length > 0) {
+        const matchForDs = activeDatasetId ? list.find((c) => c.dataset_id === activeDatasetId) : null;
+        await loadThread(matchForDs || list[0]);
+      }
+    } catch {
+      // ignore initial list failure
+    }
+  };
+
+  useEffect(() => {
+    refreshConversations(true);
+  }, [projectId]);
 
   const sendQuestion = async (q: string) => {
     if (!activeDatasetId || !q.trim() || busy) return;
@@ -66,6 +100,7 @@ export const AskIsaacPage: React.FC<AskIsaacPageProps> = ({
         },
       ]);
       setActiveResult(resp.analysis);
+      await refreshConversations(false);
       await onRefresh();
     } catch (err: any) {
       setError(err.message);
@@ -106,13 +141,39 @@ export const AskIsaacPage: React.FC<AskIsaacPageProps> = ({
             <p className="text-[11px] text-slate-500">Natural language intent mapped to verified DuckDB/Python computation</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {conversations.length > 0 && (
+            <select
+              value={conversationId || ""}
+              onChange={(e) => {
+                const picked = conversations.find((c) => c.id === e.target.value);
+                if (picked) loadThread(picked);
+              }}
+              className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white max-w-[230px]"
+              title="Resume saved conversation thread"
+            >
+              <option value="">Recent Threads ({conversations.length})...</option>
+              {conversations.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title}
+                </option>
+              ))}
+            </select>
+          )}
           <select
             value={activeDatasetId}
             onChange={(e) => {
-              onSelectDataset(e.target.value);
-              setConversationId(null);
-              setMessages([]);
+              const nextDs = e.target.value;
+              onSelectDataset(nextDs);
+              const existing = conversations.find((c) => c.dataset_id === nextDs);
+              if (existing) {
+                loadThread(existing);
+              } else {
+                setConversationId(null);
+                setMessages([]);
+                setSessionCtx(null);
+                setActiveResult(null);
+              }
             }}
             className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
           >

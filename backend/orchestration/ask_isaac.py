@@ -852,7 +852,7 @@ def ask_isaac(
                 "mappings": mappings,
             },
             "eligible_methods": [{"method_id": m["method_id"], "name": m["name"], "category": m["category"]} for m in eligibility["available"]],
-            "recent_history": [{"role": h["role"], "content": h["content"][:180]} for h in history[-4:]],
+            "recent_history": [{"role": h["role"], "content": h["content"][:280]} for h in history[-6:]],
         },
     )
 
@@ -935,6 +935,13 @@ def ask_isaac(
     narr_payload = {
         "question": question,
         "business_context": business_context,
+        "session_context": {
+            "applied_filters": updated_ctx.get("applied_filters"),
+            "comparison_period": updated_ctx.get("comparison_period"),
+            "selected_metrics": updated_ctx.get("selected_metrics"),
+            "previous_findings_summary": updated_ctx.get("previous_findings_summary"),
+        },
+        "recent_history": [{"role": h["role"], "content": h["content"][:280]} for h in history[-6:]],
         "applied_context": analysis_res.applied_context,
         "verified_summary": analysis_res.executive_summary,
         "verified_headline_metrics": [m.model_dump() for m in analysis_res.headline_metrics],
@@ -1085,9 +1092,28 @@ def get_conversation_messages(conversation_id: str, active_project_id: str | Non
             "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY created_at ASC",
             (conversation_id,),
         ).fetchall()
+        analysis_ids = [r["analysis_id"] for r in rows if r["analysis_id"]]
+        analysis_map: dict[str, dict[str, Any]] = {}
+        if analysis_ids:
+            placeholders = ",".join("?" for _ in analysis_ids)
+            a_rows = conn.execute(
+                f"SELECT id, result_json FROM analyses WHERE id IN ({placeholders})",
+                tuple(analysis_ids),
+            ).fetchall()
+            for ar in a_rows:
+                try:
+                    analysis_map[ar["id"]] = json.loads(ar["result_json"])
+                except Exception:
+                    pass
     out = []
     for r in rows:
         d = dict(r)
-        d["metadata"] = json.loads(d.pop("metadata_json"))
+        meta = json.loads(d.pop("metadata_json") or "{}")
+        d["metadata"] = meta
+        d["steps"] = meta.get("steps")
+        d["follow_ups"] = meta.get("follow_ups")
+        d["reasoning_mode"] = meta.get("reasoning_mode")
+        if d.get("analysis_id") and d["analysis_id"] in analysis_map:
+            d["analysis"] = analysis_map[d["analysis_id"]]
         out.append(d)
     return out
