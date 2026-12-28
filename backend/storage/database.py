@@ -330,6 +330,33 @@ CREATE TABLE IF NOT EXISTS scheduled_job_runs (
     completed_at TEXT NOT NULL,
     FOREIGN KEY (job_id) REFERENCES scheduled_jobs(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS activation_proposals (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    action_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    source_type TEXT NOT NULL DEFAULT 'manual',
+    source_ref_id TEXT,
+    execution_mode TEXT NOT NULL DEFAULT 'dry_run_sandbox',
+    status TEXT NOT NULL DEFAULT 'proposed',
+    budget_delta_pct REAL,
+    guardrail_max_pct REAL NOT NULL DEFAULT 25.0,
+    guardrail_passed INTEGER NOT NULL DEFAULT 1,
+    guardrail_override_reason TEXT NOT NULL DEFAULT '',
+    proposed_by TEXT NOT NULL DEFAULT 'local_user',
+    approved_by TEXT NOT NULL DEFAULT '',
+    rejected_reason TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    compiled_request_json TEXT NOT NULL DEFAULT '{}',
+    rollback_snapshot_json TEXT NOT NULL DEFAULT '{}',
+    execution_result_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    executed_at TEXT,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
 """
 
 

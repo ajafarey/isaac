@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Lock, Play, Save, Sparkles, Target, Unlock } from "lucide-react";
+import { Lock, Play, Save, Send, Sparkles, Target, Unlock } from "lucide-react";
 import { EChartBox } from "../charts/EChartBox";
+import { ActivationHubPanel } from "../components/ActivationHubPanel";
 import { api } from "../services/api";
 
 interface ScenarioLabPageProps {
@@ -24,6 +25,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [actRefresh, setActRefresh] = useState<number>(0);
 
   const loadTemplate = async (opts: { dataset_id?: string | null; analysis_id?: string | null }) => {
     setBusy(true);
@@ -314,13 +316,38 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                     onChange={(e) => setScenarioName(e.target.value)}
                     className="w-full px-2 py-1 text-xs border border-slate-300 rounded mb-1.5"
                   />
-                  <button
-                    type="button"
-                    onClick={handleSave}
-                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#0F2942] text-white rounded hover:bg-slate-800"
-                  >
-                    <Save className="w-3 h-3" /> Save Scenario
-                  </button>
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      onClick={handleSave}
+                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#0F2942] text-white rounded hover:bg-slate-800"
+                    >
+                      <Save className="w-3 h-3" /> Save Scenario
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          const created = await api.proposeActivationsFromScenario({
+                            project_id: projectId,
+                            scenario_name: scenarioName,
+                            scenario_result: result,
+                            execution_mode: "dry_run_sandbox",
+                            include_bigquery_mart: true,
+                            include_approval_webhook: true,
+                          });
+                          setSavedNotice(`Queued ${created.length} L5 activation proposal(s) for Director review below.`);
+                          setActRefresh((n) => n + 1);
+                        } catch (ex: any) {
+                          setError(ex.message);
+                        }
+                      }}
+                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#1D4ED8] text-white rounded hover:bg-blue-800"
+                    >
+                      <Send className="w-3 h-3" /> Propose L5 Activations
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -408,6 +435,8 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
               </div>
             </div>
           )}
+          {/* Priority 6: L5 Digital Activation & Investment Execution Hub */}
+          <ActivationHubPanel projectId={projectId} refreshTrigger={actRefresh} />
         </>
       )}
     </div>

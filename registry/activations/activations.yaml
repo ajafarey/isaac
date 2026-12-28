@@ -1,0 +1,204 @@
+# ISAAC — Priority 6: L5 Digital Activation & Investment Execution Registry (16 Platforms)
+# All live write operations require:
+#   1) Director/Admin RBAC approval
+#   2) Active, non-revoked backend L5 Permission Grant
+#   3) Passing Spend Guardrails (default max +/-25% budget delta unless overridden)
+#   4) Credentials stored exclusively in backend environment variables / GCP Secret Manager
+version: "1.0.0"
+
+targets:
+  # =========================================================================
+  # PAID MEDIA EXECUTION APIs (5 Platforms)
+  # =========================================================================
+  - target_id: meta_ads_activate
+    name: Meta Ads (Facebook & Instagram)
+    category: paid_media
+    api_version: "Marketing API v21.0"
+    api_base_url: "https://graph.facebook.com/v21.0"
+    required_env_vars: ["ISAAC_CONN_META_ACCESS_TOKEN"]
+    supported_actions:
+      - { action_type: budget_update, label: "Update Campaign / Ad Set Budget", http_method: POST, reversible: true }
+      - { action_type: creative_pause, label: "Pause Fatigued Ad / Creative", http_method: POST, reversible: true }
+      - { action_type: bid_cap_update, label: "Adjust Bid Cap", http_method: POST, reversible: true }
+      - { action_type: audience_sync, label: "Push Custom Audience Segment", http_method: POST, reversible: false }
+    channel_match_hints: ["meta", "facebook", "instagram", "paid social", "social"]
+
+  - target_id: google_ads_activate
+    name: Google Ads (Search, YouTube, PMax)
+    category: paid_media
+    api_version: "Google Ads API v18"
+    api_base_url: "https://googleads.googleapis.com/v18"
+    required_env_vars: ["ISAAC_CONN_GOOGLE_ADS_DEVELOPER_TOKEN", "ISAAC_CONN_GOOGLE_ADS_ACCESS_TOKEN"]
+    supported_actions:
+      - { action_type: budget_update, label: "Mutate CampaignBudget (amount_micros)", http_method: POST, reversible: true }
+      - { action_type: target_roas_update, label: "Update Target ROAS / CPA Bidding", http_method: POST, reversible: true }
+      - { action_type: campaign_status, label: "Enable / Pause Campaign", http_method: POST, reversible: true }
+      - { action_type: customer_match_sync, label: "Push Customer Match Audience", http_method: POST, reversible: false }
+    channel_match_hints: ["google", "search", "paid search", "sem", "youtube", "pmax"]
+
+  - target_id: tiktok_ads_activate
+    name: TikTok Ads
+    category: paid_media
+    api_version: "TikTok Marketing API v1.3"
+    api_base_url: "https://business-api.tiktok.com/open_api/v1.3"
+    required_env_vars: ["ISAAC_CONN_TIKTOK_ACCESS_TOKEN"]
+    supported_actions:
+      - { action_type: budget_update, label: "Update Campaign / AdGroup Budget", http_method: POST, reversible: true }
+      - { action_type: creative_pause, label: "Pause Fatigued Creative", http_method: POST, reversible: true }
+      - { action_type: audience_sync, label: "Upload Custom Audience", http_method: POST, reversible: false }
+    channel_match_hints: ["tiktok"]
+
+  - target_id: linkedin_ads_activate
+    name: LinkedIn Ads
+    category: paid_media
+    api_version: "Marketing API 202501"
+    api_base_url: "https://api.linkedin.com/rest"
+    required_env_vars: ["ISAAC_CONN_LINKEDIN_ACCESS_TOKEN"]
+    supported_actions:
+      - { action_type: budget_update, label: "Update Campaign Daily/Total Budget", http_method: POST, reversible: true }
+      - { action_type: campaign_status, label: "Pause / Activate Campaign", http_method: POST, reversible: true }
+      - { action_type: matched_audience_sync, label: "Sync B2B Matched Audience", http_method: POST, reversible: false }
+    channel_match_hints: ["linkedin", "b2b"]
+
+  - target_id: amazon_ads_activate
+    name: Amazon Ads (Sponsored & DSP)
+    category: paid_media
+    api_version: "Amazon Ads API v3"
+    api_base_url: "https://advertising-api.amazon.com"
+    required_env_vars: ["ISAAC_CONN_AMAZON_CLIENT_ID", "ISAAC_CONN_AMAZON_ACCESS_TOKEN"]
+    supported_actions:
+      - { action_type: budget_update, label: "Mutate Sponsored Campaign Budget", http_method: PUT, reversible: true }
+      - { action_type: bid_update, label: "Adjust Keyword / ASIN Target Bid", http_method: PUT, reversible: true }
+      - { action_type: target_pause, label: "Pause Low-ROAS Keyword / ASIN", http_method: PUT, reversible: true }
+    channel_match_hints: ["amazon", "retail media"]
+
+  # =========================================================================
+  # PROGRAMMATIC DSP INVESTMENT APIs (2 Platforms)
+  # =========================================================================
+  - target_id: dv360_activate
+    name: Display & Video 360 (DV360)
+    category: programmatic_dsp
+    api_version: "Display & Video 360 API v3"
+    api_base_url: "https://displayvideo.googleapis.com/v3"
+    required_env_vars: ["ISAAC_CONN_DV360_ACCESS_TOKEN"]
+    supported_actions:
+      - { action_type: io_budget_update, label: "Patch Insertion Order (IO) Budget", http_method: PATCH, reversible: true }
+      - { action_type: frequency_cap_update, label: "Update IO / Line Item Frequency Cap", http_method: PATCH, reversible: true }
+      - { action_type: line_item_pacing, label: "Update Line Item Pacing & Status", http_method: PATCH, reversible: true }
+    channel_match_hints: ["dv360", "ctv", "tv", "television", "olv", "online video", "video"]
+
+  - target_id: ttd_activate
+    name: The Trade Desk (TTD)
+    category: programmatic_dsp
+    api_version: "TTD REST API v3"
+    api_base_url: "https://api.thetradedesk.com/v3"
+    required_env_vars: ["ISAAC_CONN_TTD_API_TOKEN"]
+    supported_actions:
+      - { action_type: budget_update, label: "Update Campaign / AdGroup Budget", http_method: PUT, reversible: true }
+      - { action_type: frequency_cap_update, label: "Update Household Frequency Cap", http_method: PUT, reversible: true }
+      - { action_type: geo_bid_factor_update, label: "Push Geo / CATE Bid Multipliers", http_method: PUT, reversible: true }
+      - { action_type: audience_sync, label: "Push First-Party Audience Segment", http_method: POST, reversible: false }
+    channel_match_hints: ["ttd", "trade desk", "display", "programmatic", "audio"]
+
+  # =========================================================================
+  # OWNED & LIFECYCLE ACTIVATION APIs (4 Platforms)
+  # =========================================================================
+  - target_id: klaviyo_activate
+    name: Klaviyo (Email & SMS Lifecycle)
+    category: owned_lifecycle
+    api_version: "Klaviyo API Revision 2024-10-15"
+    api_base_url: "https://a.klaviyo.com/api"
+    required_env_vars: ["ISAAC_CONN_KLAVIYO_API_KEY"]
+    supported_actions:
+      - { action_type: segment_list_push, label: "Sync VIP / At-Risk Segment to List", http_method: POST, reversible: false }
+      - { action_type: retention_flow_trigger, label: "Trigger Win-Back Flow via Events API", http_method: POST, reversible: false }
+    channel_match_hints: ["klaviyo", "email", "crm"]
+
+  - target_id: braze_activate
+    name: Braze (Lifecycle Canvas & Push)
+    category: owned_lifecycle
+    api_version: "Braze REST API"
+    api_base_url: "https://rest.iad-01.braze.com"
+    required_env_vars: ["ISAAC_CONN_BRAZE_API_KEY"]
+    supported_actions:
+      - { action_type: user_attribute_sync, label: "Sync P(Alive) & Cluster Attributes (/users/track)", http_method: POST, reversible: false }
+      - { action_type: canvas_trigger, label: "Trigger Retention Canvas (/canvas/trigger/send)", http_method: POST, reversible: false }
+    channel_match_hints: ["braze", "push", "in-app"]
+
+  - target_id: attentive_activate
+    name: Attentive (SMS & Email)
+    category: owned_lifecycle
+    api_version: "Attentive API v1"
+    api_base_url: "https://api.attentivemobile.com/v1"
+    required_env_vars: ["ISAAC_CONN_ATTENTIVE_API_KEY"]
+    supported_actions:
+      - { action_type: subscriber_attribute_sync, label: "Push Custom Subscriber Attributes", http_method: POST, reversible: false }
+      - { action_type: sms_journey_trigger, label: "Trigger SMS Lifecycle Event", http_method: POST, reversible: false }
+    channel_match_hints: ["attentive", "sms", "text"]
+
+  - target_id: sfmc_activate
+    name: Salesforce Marketing Cloud (SFMC)
+    category: owned_lifecycle
+    api_version: "SFMC REST API"
+    api_base_url: "https://mc.rest.marketingcloudapis.com"
+    required_env_vars: ["ISAAC_CONN_SFMC_CLIENT_ID", "ISAAC_CONN_SFMC_CLIENT_SECRET"]
+    supported_actions:
+      - { action_type: data_extension_upsert, label: "Upsert Audience Data Extension Rows", http_method: POST, reversible: false }
+      - { action_type: journey_entry_trigger, label: "Fire Journey Builder Entry Event", http_method: POST, reversible: false }
+    channel_match_hints: ["sfmc", "salesforce"]
+
+  # =========================================================================
+  # INVESTMENT PLANNING, APPROVAL WORKFLOWS & AGENCY CONTRACTS (5 Targets)
+  # =========================================================================
+  - target_id: bigquery_investment_mart
+    name: BigQuery Investment Plan Mart
+    category: investment_planning
+    api_version: "BigQuery REST API v2 (Streaming Insert)"
+    api_base_url: "https://bigquery.googleapis.com/bigquery/v2"
+    required_env_vars: ["ISAAC_CONN_BIGQUERY_ACCESS_TOKEN"]
+    supported_actions:
+      - { action_type: write_investment_plan, label: "Write Optimal Budget Plan to BigQuery Mart", http_method: POST, reversible: false }
+    channel_match_hints: ["bigquery", "warehouse"]
+
+  - target_id: google_sheets_flowchart
+    name: Google Sheets Media Flowchart
+    category: investment_planning
+    api_version: "Google Sheets API v4"
+    api_base_url: "https://sheets.googleapis.com/v4/spreadsheets"
+    required_env_vars: ["ISAAC_ACT_GOOGLE_SHEETS_TOKEN"]
+    supported_actions:
+      - { action_type: write_media_flowchart, label: "Update Media Flowchart Rows", http_method: PUT, reversible: true }
+    channel_match_hints: ["sheets", "flowchart"]
+
+  - target_id: workflow_webhook
+    name: Slack / Microsoft Teams Approval Webhook
+    category: investment_planning
+    api_version: "Incoming Webhook / Block Kit"
+    api_base_url: "https://hooks.slack.com/services"
+    required_env_vars: ["ISAAC_ACT_APPROVAL_WEBHOOK_URL"]
+    supported_actions:
+      - { action_type: post_approval_card, label: "Post Budget Shift Proposal for Human Approval", http_method: POST, reversible: false }
+    channel_match_hints: ["slack", "teams", "webhook"]
+
+  - target_id: ecosystem_mediaos_push
+    name: MediaOS / Common Ground / SyntheticUSA Ecosystem
+    category: investment_planning
+    api_version: "Internal Ecosystem REST v1"
+    api_base_url: "http://127.0.0.1:8000"
+    required_env_vars: ["MEDIA_OS_URL"]
+    supported_actions:
+      - { action_type: push_investment_plan, label: "Push Optimized Scenario Plan to MediaOS", http_method: POST, reversible: false }
+      - { action_type: push_audience_spec, label: "Push Audience Spec to SyntheticUSA / Common Ground", http_method: POST, reversible: false }
+    channel_match_hints: ["mediaos", "common ground", "synthetic"]
+
+  - target_id: agency_io_contract
+    name: Mediaocean Prisma / WPP Open / Linear TV Flighting
+    category: investment_planning
+    api_version: "Partner-Gated IO & Flighting Spec v1"
+    api_base_url: "https://api.mediaocean.com/prisma/v1"
+    required_env_vars: ["ISAAC_ACT_PRISMA_API_TOKEN"]
+    supported_actions:
+      - { action_type: export_prisma_io_contract, label: "Compile Mediaocean Prisma IO Revision Spec", http_method: POST, reversible: true }
+      - { action_type: export_wpp_open_spec, label: "Compile WPP Open / Choreograph Investment Spec", http_method: POST, reversible: false }
+      - { action_type: export_linear_flighting, label: "Compile Linear TV GRP / Flighting Spec", http_method: POST, reversible: false }
+    channel_match_hints: ["prisma", "mediaocean", "wpp open", "linear", "broadcast"]

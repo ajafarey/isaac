@@ -371,4 +371,38 @@ export const api = {
     request<any>(`/api/v1/schedules/${jobId}`, { method: "DELETE" }),
   listScheduledRuns: (projectId: string) =>
     request<any[]>(`/api/v1/schedules/runs?project_id=${encodeURIComponent(projectId)}`),
+
+  // Priority 6: L5 Digital Activation & Investment Execution Hub (16 Platforms)
+  listActivationCatalog: (category?: string) =>
+    request<any[]>(`/api/v1/activations/catalog${category ? `?category=${encodeURIComponent(category)}` : ""}`),
+  listActivationProposals: (projectId: string) =>
+    request<any[]>(`/api/v1/activations/proposals?project_id=${encodeURIComponent(projectId)}`),
+  proposeActivation: (body: any) =>
+    request<any>("/api/v1/activations/proposals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  proposeActivationsFromScenario: (body: any) =>
+    request<any[]>("/api/v1/activations/proposals/from-scenario", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  approveActivation: (proposalId: string, guardrailOverrideReason = "") =>
+    request<any>(`/api/v1/activations/proposals/${proposalId}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ guardrail_override_reason: guardrailOverrideReason }),
+    }),
+  rejectActivation: (proposalId: string, reason = "") =>
+    request<any>(`/api/v1/activations/proposals/${proposalId}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    }),
+  executeActivation: (proposalId: string) =>
+    request<any>(`/api/v1/activations/proposals/${proposalId}/execute`, { method: "POST" }),
+  rollbackActivation: (proposalId: string) =>
+    request<any>(`/api/v1/activations/proposals/${proposalId}/rollback`, { method: "POST" }),
 };

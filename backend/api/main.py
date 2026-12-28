@@ -24,6 +24,16 @@ from adapters.ecosystem import (
     ingest_synthetic_usa_denominators,
     push_to_synthetic_usa,
 )
+from backend.activation.engine import (
+    approve_activation,
+    execute_activation,
+    list_activation_catalog,
+    list_activation_proposals,
+    propose_activation,
+    propose_activations_from_scenario,
+    reject_activation,
+    rollback_activation,
+)
 from backend.analytics.dispatcher import execute_registered_method
 from backend.analytics.explore_and_discovery import run_auto_explore, run_discovery_engine
 from backend.analytics.optimization import default_scenario_template, evaluate_and_optimize_scenario, list_scenarios, save_scenario
@@ -1136,6 +1146,121 @@ def connectors_sync(connection_id: str, req: ConnectionSyncReq | None = None, re
 @app.get("/api/v1/connectors/runs")
 def connectors_runs(request: Request, project_id: str = "proj_default", limit: int = 50) -> list[dict[str, Any]]:
     return list_sync_runs(project_id, active_project_id=_active_project_id(request), limit=limit)
+
+
+# --- Priority 6: L5 Digital Activation & Investment Execution Hub (16 Platforms) ---
+class ActivationProposeReq(BaseModel):
+    project_id: str = "proj_default"
+    target_id: str
+    action_type: str
+    title: str = ""
+    payload: dict[str, Any] = Field(default_factory=dict)
+    execution_mode: str = "dry_run_sandbox"
+    source_type: str = "manual"
+    source_ref_id: str | None = None
+    guardrail_max_pct: float = 25.0
+
+
+class ActivationFromScenarioReq(BaseModel):
+    project_id: str = "proj_default"
+    scenario_name: str = "Scenario Lab Allocation"
+    scenario_result: dict[str, Any]
+    execution_mode: str = "dry_run_sandbox"
+    guardrail_max_pct: float = 25.0
+    include_bigquery_mart: bool = True
+    include_approval_webhook: bool = False
+
+
+class ActivationApproveReq(BaseModel):
+    guardrail_override_reason: str = ""
+
+
+class ActivationRejectReq(BaseModel):
+    reason: str = ""
+
+
+@app.get("/api/v1/activations/catalog")
+def activations_catalog(category: str | None = None) -> list[dict[str, Any]]:
+    return list_activation_catalog(category=category)
+
+
+@app.get("/api/v1/activations/proposals")
+def activations_list(request: Request, project_id: str = "proj_default") -> list[dict[str, Any]]:
+    return list_activation_proposals(project_id, active_project_id=_active_project_id(request))
+
+
+@app.post("/api/v1/activations/proposals")
+def activations_propose(req: ActivationProposeReq, request: Request) -> dict[str, Any]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "analyst", "proposing L5 activations")
+    return propose_activation(
+        project_id=req.project_id,
+        target_id=req.target_id,
+        action_type=req.action_type,
+        title=req.title,
+        payload=req.payload,
+        execution_mode=req.execution_mode,
+        source_type=req.source_type,
+        source_ref_id=req.source_ref_id,
+        guardrail_max_pct=req.guardrail_max_pct,
+        proposed_by=ident.email,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.post("/api/v1/activations/proposals/from-scenario")
+def activations_propose_from_scenario(req: ActivationFromScenarioReq, request: Request) -> list[dict[str, Any]]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "analyst", "proposing scenario activations")
+    return propose_activations_from_scenario(
+        project_id=req.project_id,
+        scenario_result=req.scenario_result,
+        scenario_name=req.scenario_name,
+        execution_mode=req.execution_mode,
+        guardrail_max_pct=req.guardrail_max_pct,
+        include_bigquery_mart=req.include_bigquery_mart,
+        include_approval_webhook=req.include_approval_webhook,
+        proposed_by=ident.email,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.post("/api/v1/activations/proposals/{proposal_id}/approve")
+def activations_approve(proposal_id: str, req: ActivationApproveReq, request: Request) -> dict[str, Any]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "director", "approving L5 activations")
+    return approve_activation(
+        proposal_id,
+        approved_by=ident.email,
+        guardrail_override_reason=req.guardrail_override_reason,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.post("/api/v1/activations/proposals/{proposal_id}/reject")
+def activations_reject(proposal_id: str, req: ActivationRejectReq, request: Request) -> dict[str, Any]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "director", "rejecting L5 activations")
+    return reject_activation(
+        proposal_id,
+        rejected_by=ident.email,
+        reason=req.reason,
+        active_project_id=_active_project_id(request),
+    )
+
+
+@app.post("/api/v1/activations/proposals/{proposal_id}/execute")
+def activations_execute(proposal_id: str, request: Request) -> dict[str, Any]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "director", "executing L5 activations")
+    return execute_activation(proposal_id, active_project_id=_active_project_id(request))
+
+
+@app.post("/api/v1/activations/proposals/{proposal_id}/rollback")
+def activations_rollback(proposal_id: str, request: Request) -> dict[str, Any]:
+    ident = resolve_user_identity(request, passcode_authenticated=_is_request_authenticated(request))
+    require_role(ident, "director", "rolling back L5 activations")
+    return rollback_activation(proposal_id, active_project_id=_active_project_id(request))
 
 
 # --- Serve built React frontend in production / unified local mode ---
