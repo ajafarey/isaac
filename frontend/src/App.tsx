@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
+  ChevronLeft,
+  ChevronRight,
   Compass,
   Database,
   FileBarChart2,
@@ -29,7 +31,7 @@ const NAV_ITEMS = [
   { id: "ask", label: "Ask Isaac", icon: MessageSquare },
   { id: "studio", label: "Analysis Studio", icon: FlaskConical },
   { id: "scenario", label: "Scenario Lab", icon: SlidersHorizontal },
-  { id: "blueprints", label: "Blueprints", icon: Layers },
+  { id: "playbooks", label: "Playbooks", icon: Layers },
   { id: "reports", label: "Reports", icon: FileBarChart2 },
   { id: "history", label: "History", icon: History },
   { id: "settings", label: "Settings", icon: Settings },
@@ -37,7 +39,7 @@ const NAV_ITEMS = [
 
 export default function App() {
   const [activeNav, setActiveNav] = useState<string>("home");
-  const [projects, setProjects] = useState<any[]>([]);
+  const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(false);
   const [activeProject, setActiveProject] = useState<any>(null);
   const [datasets, setDatasets] = useState<any[]>([]);
   const [activeDatasetId, setActiveDatasetId] = useState<string | null>(null);
@@ -59,7 +61,6 @@ export default function App() {
     const [h, reg, projs] = await Promise.all([api.health(), api.registries(), api.listProjects()]);
     setHealth(h);
     setRegistries(reg);
-    setProjects(projs);
     const chosen = projs.find((p) => p.id === (projId || activeProject?.id)) || projs[0] || null;
     setActiveProject(chosen);
     if (chosen) {
@@ -161,21 +162,54 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] text-slate-900">
-      {/* Left Navigation Sidebar (Restrained Navy / White Working Environment) */}
-      <aside className="w-56 shrink-0 bg-[#0F2942] text-slate-100 flex flex-col border-r border-slate-800">
-        <div className="px-4 py-4 border-b border-slate-700/70">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded bg-[#1D4ED8] flex items-center justify-center font-bold text-white text-sm">
+      {/* Expandable Left Navigation Sidebar (Restrained Navy / White Working Environment) */}
+      <aside
+        className={`${
+          sidebarExpanded ? "w-56" : "w-16"
+        } shrink-0 bg-[#0F2942] text-slate-100 flex flex-col border-r border-slate-800 transition-all duration-200`}
+      >
+        <div className={`px-3 py-4 border-b border-slate-700/70 flex items-center ${sidebarExpanded ? "justify-between" : "justify-center"}`}>
+          <div
+            onClick={() => setActiveNav("home")}
+            className="cursor-pointer flex items-center gap-2.5 min-w-0"
+            title="Isaac — Always On Analytics"
+          >
+            <div className="w-8 h-8 shrink-0 rounded bg-[#1D4ED8] flex items-center justify-center font-bold text-white text-sm shadow-xs">
               I
             </div>
-            <div>
-              <div className="text-sm font-bold tracking-wide text-white leading-none">Isaac</div>
-              <div className="text-[10px] text-blue-200/80 mt-0.5">Always On Analytics</div>
-            </div>
+            {sidebarExpanded && (
+              <div className="truncate">
+                <div className="text-sm font-bold tracking-wide text-white leading-none">Isaac</div>
+                <div className="text-[10px] text-blue-200/80 mt-0.5">Always On Analytics</div>
+              </div>
+            )}
           </div>
+          {sidebarExpanded && (
+            <button
+              type="button"
+              onClick={() => setSidebarExpanded(false)}
+              className="p-1 rounded text-slate-300 hover:bg-slate-800 hover:text-white"
+              title="Collapse navigation"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
-        <nav className="flex-1 p-2.5 space-y-0.5 overflow-y-auto">
+        {!sidebarExpanded && (
+          <div className="px-2 pt-2 pb-1 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setSidebarExpanded(true)}
+              className="w-10 h-8 flex items-center justify-center rounded text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
+              title="Expand navigation"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        <nav className="flex-1 p-2 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeNav === item.id;
@@ -184,33 +218,45 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveNav(item.id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded text-xs font-medium transition ${
+                title={!sidebarExpanded ? item.label : undefined}
+                className={`w-full flex items-center ${
+                  sidebarExpanded ? "gap-2.5 px-3 justify-start" : "justify-center px-0"
+                } py-2 rounded text-xs font-medium transition ${
                   active
                     ? "bg-[#1D4ED8] text-white shadow-xs"
                     : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                {sidebarExpanded && <span className="truncate">{item.label}</span>}
               </button>
             );
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-700/70 text-[10px] text-slate-300 space-y-1">
-          <div className="flex items-center justify-between">
-            <span>Registries</span>
-            <span className="font-mono text-blue-200">{health?.registries?.methodologies || 0} methods</span>
+        {sidebarExpanded ? (
+          <div className="p-3 border-t border-slate-700/70 text-[10px] text-slate-300 space-y-1">
+            <div className="flex items-center justify-between">
+              <span>Registries</span>
+              <span className="font-mono text-blue-200">{health?.registries?.methodologies || 0} methods</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Engine</span>
+              <span className="font-mono text-emerald-300">DuckDB · Ready</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>LLM</span>
+              <span className="font-mono text-blue-200">{health?.llm_provider || "gemini"}</span>
+            </div>
           </div>
-          <div className="flex items-center justify-between">
-            <span>Engine</span>
-            <span className="font-mono text-emerald-300">DuckDB · Ready</span>
+        ) : (
+          <div
+            className="p-2.5 border-t border-slate-700/70 flex justify-center"
+            title={`${health?.registries?.methodologies || 0} methods · DuckDB · ${health?.llm_provider || "gemini"}`}
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
           </div>
-          <div className="flex items-center justify-between">
-            <span>LLM</span>
-            <span className="font-mono text-blue-200">{health?.llm_provider || "gemini"}</span>
-          </div>
-        </div>
+        )}
       </aside>
 
       {/* Main Content Workspace */}
@@ -218,17 +264,13 @@ export default function App() {
         <div className="max-w-[1440px] mx-auto">
           {activeNav === "home" && (
             <HomePage
-              projects={projects}
               activeProject={activeProject}
-              datasets={datasets}
-              recentAnalyses={analyses}
-              onSelectProject={(p) => {
-                setActiveProject(p);
-                loadWorkspace(p.id);
-              }}
+              health={health}
+              datasetsCount={datasets.length}
               onRefresh={() => loadWorkspace(projectId)}
               onNavigate={handleNavigate}
               onSelectDataset={setActiveDatasetId}
+              onLaunchQuestion={handleLaunchQuestion}
             />
           )}
 
@@ -289,7 +331,7 @@ export default function App() {
             />
           )}
 
-          {activeNav === "blueprints" && (
+          {(activeNav === "playbooks" || activeNav === "blueprints") && (
             <BlueprintsPage
               projectId={projectId}
               datasets={datasets}

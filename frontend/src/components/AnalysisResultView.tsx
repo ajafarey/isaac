@@ -41,7 +41,7 @@ export const AnalysisResultView: React.FC<AnalysisResultViewProps> = ({
   const [showMethod, setShowMethod] = useState(false);
   const [savedFlag, setSavedFlag] = useState(Boolean(result.saved));
   const [bpModal, setBpModal] = useState(false);
-  const [bpName, setBpName] = useState(result.title || "Saved Blueprint");
+  const [bpName, setBpName] = useState(result.title || "Saved Playbook");
   const [bpDesc, setBpDesc] = useState(result.question || "");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -61,7 +61,7 @@ export const AnalysisResultView: React.FC<AnalysisResultViewProps> = ({
       description: bpDesc,
     });
     setBpModal(false);
-    setStatusMsg(`Saved reusable blueprint "${bpName}".`);
+    setStatusMsg(`Saved reusable playbook "${bpName}".`);
   };
 
   const meth = result.methodology || {};
@@ -134,7 +134,7 @@ export const AnalysisResultView: React.FC<AnalysisResultViewProps> = ({
               onClick={() => setBpModal(true)}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
             >
-              <Layers className="w-3.5 h-3.5" /> Save as Blueprint
+              <Layers className="w-3.5 h-3.5" /> Save as Playbook
             </button>
             {result.transferable_model && onTransferToScenario && (
               <button
@@ -173,7 +173,7 @@ export const AnalysisResultView: React.FC<AnalysisResultViewProps> = ({
               type="button"
               onClick={() => api.exportValidationPackage(result.analysis_id)}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-700 rounded border border-slate-200 hover:bg-slate-50"
-              title="Export Newton-compatible Validation Package"
+              title="Export Independent Validation Package (JSON)"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-[#0F2942]" /> Validate JSON
             </button>
@@ -210,7 +210,7 @@ export const AnalysisResultView: React.FC<AnalysisResultViewProps> = ({
         {bpModal && (
           <div className="mt-3 p-3 bg-slate-50 border border-slate-300 rounded flex flex-wrap items-end gap-2">
             <div className="flex-1 min-w-[180px]">
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Blueprint Name</label>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">Playbook Name</label>
               <input
                 value={bpName}
                 onChange={(e) => setBpName(e.target.value)}
@@ -230,7 +230,7 @@ export const AnalysisResultView: React.FC<AnalysisResultViewProps> = ({
               onClick={handleSaveBlueprint}
               className="px-3 py-1.5 text-xs font-medium bg-[#0F2942] text-white rounded hover:bg-slate-800"
             >
-              Confirm Blueprint
+              Confirm Playbook
             </button>
             <button
               type="button"

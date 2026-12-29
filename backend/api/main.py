@@ -425,6 +425,9 @@ def load_sample_dataset(project_id: str, sample: str = Query("weekly_media_sales
         "weekly_media_sales_3yr": ("3-Year Weekly Media & Sales (MMM Ready)", "weekly_media_sales_3yr.csv"),
         "daily_campaign_50k": ("Daily Campaign Performance (52k Rows + Nov Drop)", "daily_campaign_50k.csv"),
         "dma_market_reference": ("DMA Market Demographics Reference (25 DMAs)", "dma_market_reference.csv"),
+        "meridian_flagship_omnichannel": ("Meridian Omnichannel Performance (Flagship Showcase)", "meridian_flagship_omnichannel.csv"),
+        "meridian_1pd_customers_clv": ("Meridian 1PD Customers & CLV (SyntheticUSA Spine)", "meridian_1pd_customers_clv.csv"),
+        "meridian_owned_pos_daily": ("Meridian Daily Store POS (Engineer Join Companion)", "meridian_owned_pos_daily.csv"),
     }
     if sample not in allowed:
         raise HTTPException(status_code=400, detail=f"Unknown sample '{sample}'. Choose from: {list(allowed.keys())}")
@@ -443,6 +446,58 @@ def load_sample_dataset(project_id: str, sample: str = Query("weekly_media_sales
         df=df,
         lineage={"source": "synthetic_benchmark", "sample_id": sample},
     )
+
+
+def _seed_flagship_showcase_into_project(project_id: str, skip_if_present: bool = False) -> dict[str, Any]:
+    """Load the 3 coordinated Meridian Flagship Showcase datasets into a project (idempotent when skip_if_present=True)."""
+    specs = [
+        ("meridian_flagship_omnichannel", "Meridian Omnichannel Performance (Flagship Showcase)", "meridian_flagship_omnichannel.csv"),
+        ("meridian_1pd_customers_clv", "Meridian 1PD Customers & CLV (SyntheticUSA Spine)", "meridian_1pd_customers_clv.csv"),
+        ("meridian_owned_pos_daily", "Meridian Daily Store POS (Engineer Join Companion)", "meridian_owned_pos_daily.csv"),
+    ]
+    with db.connect() as conn:
+        existing_rows = conn.execute("SELECT id, name FROM datasets WHERE project_id = ?", (project_id,)).fetchall()
+    existing_by_name = {r["name"]: r["id"] for r in existing_rows}
+
+    loaded: list[dict[str, Any]] = []
+    primary_id: str | None = None
+    for sid, label, fname in specs:
+        if skip_if_present and label in existing_by_name:
+            if sid == "meridian_flagship_omnichannel":
+                primary_id = existing_by_name[label]
+            continue
+        fpath = settings.sample_data_dir / fname
+        if not fpath.exists():
+            from sample_data.generate_fixtures import generate_all
+            generate_all(settings.sample_data_dir)
+        df, ext = read_uploaded_file(fname, fpath.read_bytes())
+        ds = ingest_dataframe(
+            project_id=project_id,
+            name=label,
+            source_filename=fname,
+            file_format=ext,
+            df=df,
+            lineage={"source": "flagship_showcase", "sample_id": sid},
+        )
+        loaded.append(ds)
+        if sid == "meridian_flagship_omnichannel":
+            primary_id = ds["id"]
+    return {"project_id": project_id, "primary_dataset_id": primary_id, "datasets": loaded}
+
+
+@app.post("/api/v1/projects/{project_id}/load-showcase")
+def load_showcase_suite(project_id: str) -> dict[str, Any]:
+    """Load (or return existing) Meridian Flagship Showcase Suite across all 3 coordinated datasets."""
+    return _seed_flagship_showcase_into_project(project_id, skip_if_present=True)
+
+
+@app.on_event("startup")
+def _auto_seed_flagship_showcase_on_startup() -> None:
+    """Ensure the default demo workspace always has the Meridian Flagship Showcase pre-loaded on boot."""
+    try:
+        _seed_flagship_showcase_into_project("proj_default", skip_if_present=True)
+    except Exception:
+        pass
 
 
 # --- Data Ingestion, Profiling, Mapping, Joining, Preparation ---

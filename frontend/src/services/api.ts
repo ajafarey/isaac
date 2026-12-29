@@ -63,6 +63,10 @@ export const api = {
     request<any>(`/api/v1/projects/${projectId}/load-sample?sample=${encodeURIComponent(sample)}`, {
       method: "POST",
     }),
+  loadShowcase: (projectId: string) =>
+    request<any>(`/api/v1/projects/${projectId}/load-showcase`, {
+      method: "POST",
+    }),
 
   // Datasets, Profiling, Mappings, Transforms & Joins
   listDatasets: (projectId?: string) =>

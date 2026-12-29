@@ -203,12 +203,12 @@ export const AskIsaacPage: React.FC<AskIsaacPageProps> = ({
                   conversation_id: conversationId,
                   name: `Workflow — ${new Date().toLocaleDateString()}`,
                 });
-                setBpSavedMsg(`Saved multi-step blueprint "${bp.name}"`);
+                setBpSavedMsg(`Saved multi-step playbook "${bp.name}"`);
                 setTimeout(() => setBpSavedMsg(null), 3500);
               }}
               className="px-2.5 py-1.5 text-xs bg-[#0F2942] text-white rounded hover:bg-slate-800"
             >
-              Save Thread as Blueprint
+              Save Thread as Playbook
             </button>
           )}
         </div>

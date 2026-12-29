@@ -55,9 +55,9 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
         <div>
-          <h2 className="text-lg font-semibold text-[#0F2942]">Blueprints Library</h2>
+          <h2 className="text-lg font-semibold text-[#0F2942]">Playbooks Library</h2>
           <p className="text-xs text-slate-600">
-            Repeatable analytical workflows—execute pre-built playbooks or save any completed investigation as a reusable blueprint.
+            Repeatable analytical workflows—execute pre-built playbooks or save any completed investigation as a reusable playbook.
           </p>
         </div>
         <select
@@ -128,11 +128,11 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({
         ))}
       </div>
 
-      {/* Edit / Remap Blueprint Panel (P1 #17 + P5 Visual Node Canvas) */}
+      {/* Edit / Remap Playbook Panel (P1 #17 + P5 Visual Node Canvas) */}
       {editingBp && (
         <div className="bg-white border border-blue-200 rounded-md p-4 space-y-3 text-xs">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[#0F2942]">Edit Blueprint: {editingBp.name} (v{editingBp.version})</h3>
+            <h3 className="text-sm font-semibold text-[#0F2942]">Edit Playbook: {editingBp.name} (v{editingBp.version})</h3>
             <button type="button" onClick={() => setEditingBp(null)} className="text-slate-500 hover:underline">Close</button>
           </div>
           {(() => {
@@ -147,7 +147,7 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({
                 kind: "source",
                 x: 16,
                 y: 64,
-                meta: { blueprint: editingBp.name, version: `v${editingBp.version}` },
+                meta: { playbook: editingBp.name, version: `v${editingBp.version}` },
               },
             ];
             const edges: CanvasEdge[] = [];
@@ -169,14 +169,14 @@ export const BlueprintsPage: React.FC<BlueprintsPageProps> = ({
             nodes.push({
               id: "bp_out",
               label: "Verified Deliverable",
-              subtitle: "XLSX / PPTX / PDF / Newton JSON",
+              subtitle: "XLSX / PPTX / PDF / Validation JSON",
               kind: "output",
               x: 230 + rawSteps.length * 210,
               y: 64,
               meta: { outputs: "5-layer AnalysisResult" },
             });
             edges.push({ from: prev, to: "bp_out", label: "Report" });
-            return <VisualNodeCanvas title="Blueprint Workflow DAG Canvas" nodes={nodes} edges={edges} height={210} />;
+            return <VisualNodeCanvas title="Playbook Workflow DAG Canvas" nodes={nodes} edges={edges} height={210} />;
           })()}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
